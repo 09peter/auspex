@@ -60,6 +60,11 @@ static char banner[48] = "";
 static bool banner_alert = false;
 static uint32_t banner_until = 0;
 static uint32_t now = 0;
+static uint32_t confirm_until = 0;     // early-end confirm returns to the game after this (0 = no timeout)
+static uint32_t play_last = 0;         // playtime bookkeeping
+static uint32_t play_saved_at = 0;
+static const uint32_t CONFIRM_TIMEOUT_MS = 10000;
+static const uint32_t PLAYTIME_SAVE_MS = 60000;
 static int battery = -1;
 static bool charging = false;
 static uint32_t drift_at = 0;
@@ -403,7 +408,7 @@ static struct {
     lv_obj_t *s, *sub; VpRing ring; Side side[2];
 } cf;
 static struct {
-    lv_obj_t *s, *arc[2], *title, *score[2], *qr;
+    lv_obj_t *s, *arc[2], *title, *time, *score[2], *qr;
 } rs;
 static struct {
     lv_obj_t *s, *wrap, *v[2], *info;
@@ -521,7 +526,9 @@ static void build_result() {
     lv_obj_t *s = rs.s = screen();
     rs.arc[0] = ring_arc(s, 3, 180, PCOL[0], 12);
     rs.arc[1] = ring_arc(s, 183, 357, PCOL[1], 12);
-    rs.title = text(s, &barlow_30, PCOL[0], "", 0, 62);
+    rs.title = text(s, &barlow_30, PCOL[0], "", 0, 52);
+    rs.time = text(s, &barlow_16, C_MUTED, "", 0, 88);
+    lv_obj_set_style_text_letter_space(rs.time, 2, 0);
     lv_obj_set_style_text_letter_space(rs.title, 3, 0);
     lv_obj_t *qbox = box(s, 140, 116, 186, 186, 12, 0xFFFFFF);
     rs.qr = lv_qrcode_create(qbox, 162, lv_color_hex(0x000000), lv_color_hex(0xFFFFFF));
@@ -550,7 +557,10 @@ static void update_result() {
     set_arc_angles(rs.arc[0], b + 3, 357);
     set_arc_angles(rs.arc[1], 3, e - 3);
     for (int p = 0; p < 2; p++) lv_label_set_text_fmt(rs.score[p], "%d", g.vp(p));
-    char q[48];
+    char t[16];
+    g.playtime_text(t, sizeof t);
+    lv_label_set_text_fmt(rs.time, "PLAYTIME %s", t);
+    char q[64];
     g.qr_payload(q, sizeof q);
     lv_qrcode_update(rs.qr, q, strlen(q));
 }
@@ -582,69 +592,90 @@ static void update_saver() {
 }
 
 
-// ---- new-round wipe: a white band at 30 deg sweeps across, "ROUND n" appears behind it ----------------
-static const uint32_t WIPE_SWEEP_MS = 420;   // band crosses the screen
-static const uint32_t WIPE_TOTAL_MS = 950;   // then the round number holds briefly
-static const int WIPE_BAND = 120;            // band width, px
-static const float WIPE_SLANT = 0.5774f;     // tan(30 deg): horizontal shift per px of height
-static struct { lv_obj_t *layer, *word, *num; int x; bool shown; } wipe;
+// ---- new-round transition -------------------------------------------------------------------------------
+// A white card with "ROUND n" wipes in from the left behind a 30-degree edge, holds, then wipes off to
+// the right revealing the new screen. Each wipe eases in and out (cubic). Matches the approved GIF.
+static const uint32_t WIPE_IN_MS = 360, WIPE_HOLD_MS = 320, WIPE_OUT_MS = 360;
+static const float WIPE_SLANT = 0.5774f;     // tan(30 deg)
+static void route();
+static struct {
+    lv_obj_t *layer;
+    int16_t mask_id;
+    lv_draw_mask_line_param_t mask;
+    float edge;          // x of the edge at the top of the screen
+    bool out;            // false: wiping in (keep left of edge), true: wiping out (keep right of edge)
+    bool full;           // card fully shown: no mask
+    bool routed;
+} wipe = {nullptr, -1, {}, 0, false, false, false};
 
-static void wipe_draw(lv_event_t *e) {
-    lv_draw_ctx_t *ctx = lv_event_get_draw_ctx(e);
-    lv_draw_rect_dsc_t d;
-    lv_draw_rect_dsc_init(&d);
-    d.bg_color = lv_color_hex(C_WHITE);
-    d.bg_opa = LV_OPA_COVER;
-    const int H = 466, dx = (int)(H * WIPE_SLANT);
-    lv_point_t pts[4] = {{(lv_coord_t)(wipe.x), 0}, {(lv_coord_t)(wipe.x + WIPE_BAND), 0},
-                         {(lv_coord_t)(wipe.x + WIPE_BAND - dx), (lv_coord_t)H}, {(lv_coord_t)(wipe.x - dx), (lv_coord_t)H}};
-    lv_draw_polygon(ctx, &d, pts, 4);
+static float ease_cubic(float t) { return t < 0.5f ? 4 * t * t * t : 1 - 4 * (1 - t) * (1 - t) * (1 - t); }
+
+static void wipe_mask(lv_event_t *e) {
+    lv_event_code_t c = lv_event_get_code(e);
+    if (c == LV_EVENT_DRAW_MAIN_BEGIN && !wipe.full) {
+        int x0 = (int)wipe.edge, x1 = (int)(wipe.edge - 466 * WIPE_SLANT);
+        lv_draw_mask_line_points_init(&wipe.mask, x0, 0, x1, 466,
+                                      wipe.out ? LV_DRAW_MASK_LINE_SIDE_RIGHT : LV_DRAW_MASK_LINE_SIDE_LEFT);
+        wipe.mask_id = lv_draw_mask_add(&wipe.mask, nullptr);
+    } else if (c == LV_EVENT_DRAW_POST_END && wipe.mask_id >= 0) {
+        lv_draw_mask_free_param(&wipe.mask);
+        lv_draw_mask_remove_id(wipe.mask_id);
+        wipe.mask_id = -1;
+    }
 }
 
-static void wipe_step(void *, int32_t v) {
-    wipe.x = v;
-    // the text shows once the band's middle has passed the centre
-    if (!wipe.shown && v - (int)(233 * WIPE_SLANT) + WIPE_BAND / 2 > 233) {
-        wipe.shown = true;
-        show(wipe.word, true);
-        show(wipe.num, true);
+static void wipe_step(void *, int32_t t) {
+    const float span = 466 + 466 * WIPE_SLANT;
+    if ((uint32_t)t < WIPE_IN_MS) {
+        wipe.out = false;
+        wipe.full = false;
+        wipe.edge = ease_cubic((float)t / WIPE_IN_MS) * span;
+    } else if ((uint32_t)t < WIPE_IN_MS + WIPE_HOLD_MS) {
+        wipe.full = true;
+        if (!wipe.routed) {   // swap the screen underneath while the card covers everything
+            wipe.routed = true;
+            route();
+        }
+    } else {
+        wipe.out = true;
+        wipe.full = false;
+        wipe.edge = ease_cubic((float)(t - WIPE_IN_MS - WIPE_HOLD_MS) / WIPE_OUT_MS) * span;
     }
     lv_obj_invalidate(wipe.layer);
 }
 
 static void wipe_done(lv_anim_t *) {
+    if (!wipe.routed) route();
     if (wipe.layer) lv_obj_del(wipe.layer);
     wipe.layer = nullptr;
 }
 
 static void round_wipe(int round) {
-    if (wipe.layer) wipe_done(nullptr);
-    wipe.layer = box(lv_layer_top(), 0, 0, 466, 466, 0, C_BG);   // opaque: only the band and text redraw
-    lv_obj_add_flag(wipe.layer, LV_OBJ_FLAG_CLICKABLE);           // swallow taps while it plays
-    lv_obj_add_event_cb(wipe.layer, wipe_draw, LV_EVENT_DRAW_MAIN_END, nullptr);
-    wipe.word = text(wipe.layer, &barlow_22, C_MUTED, "ROUND", 0, 132);
-    lv_obj_set_style_text_letter_space(wipe.word, 8, 0);
-    wipe.num = text(wipe.layer, &barlow_150, C_WHITE, "", 0, 170);
-    lv_label_set_text_fmt(wipe.num, "%d", round);
-    show(wipe.word, false);
-    show(wipe.num, false);
-    wipe.shown = false;
+    if (wipe.layer) {
+        lv_anim_del(wipe.layer, nullptr);
+        wipe_done(nullptr);
+    }
+    wipe.routed = false;
+    wipe.full = false;
+    wipe.out = false;
+    wipe.edge = 0;
+    wipe.layer = box(lv_layer_top(), 0, 0, 466, 466, 0, C_WHITE);
+    lv_obj_add_flag(wipe.layer, LV_OBJ_FLAG_CLICKABLE);   // swallow taps while it plays
+    lv_obj_add_event_cb(wipe.layer, wipe_mask, LV_EVENT_ALL, nullptr);
+    lv_obj_t *w = text(wipe.layer, &barlow_30, 0x000000, "ROUND", 0, 118);
+    lv_obj_set_style_text_letter_space(w, 10, 0);
+    lv_obj_t *n = text(wipe.layer, &barlow_150, 0x000000, "", 0, 168);
+    lv_label_set_text_fmt(n, "%d", round);
     lv_anim_t a;
     lv_anim_init(&a);
     lv_anim_set_var(&a, wipe.layer);
     lv_anim_set_exec_cb(&a, wipe_step);
-    lv_anim_set_values(&a, -WIPE_BAND, 466 + (int)(466 * WIPE_SLANT));
-    lv_anim_set_time(&a, WIPE_SWEEP_MS);
-    lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+    lv_anim_set_values(&a, 0, WIPE_IN_MS + WIPE_HOLD_MS + WIPE_OUT_MS);
+    lv_anim_set_time(&a, WIPE_IN_MS + WIPE_HOLD_MS + WIPE_OUT_MS);
+    lv_anim_set_path_cb(&a, lv_anim_path_linear);
+    lv_anim_set_ready_cb(&a, wipe_done);
+    wipe_step(nullptr, 0);
     lv_anim_start(&a);
-    lv_anim_t b;   // remove the layer after the hold
-    lv_anim_init(&b);
-    lv_anim_set_var(&b, wipe.layer);
-    lv_anim_set_values(&b, 0, 1);
-    lv_anim_set_time(&b, 1);
-    lv_anim_set_delay(&b, WIPE_TOTAL_MS);
-    lv_anim_set_ready_cb(&b, wipe_done);
-    lv_anim_start(&b);
 }
 
 // ---- controller ---------------------------------------------------------------------------------------
@@ -678,6 +709,7 @@ static void refresh() {
 }
 
 static void go(View v) {
+    if (v != View::Confirm) confirm_until = 0;
     view = v;
     refresh();
     if (lv_scr_act() != screen_of(v)) lv_scr_load(screen_of(v));
@@ -731,7 +763,10 @@ static void act(Act a, lv_event_code_t code) {
         case A_START: if (tap) { g.start(first_pick); can_resume = true; route(); } break;
         case A_RESUME: if (tap && can_resume) route(); return;
         case A_MENU:   // long press on any non-stepper spot: end the game now (asks first)
-            if (code == LV_EVENT_LONG_PRESSED && g.started() && !g.over()) go(View::Confirm);
+            if (code == LV_EVENT_LONG_PRESSED && g.started() && !g.over()) {
+                go(View::Confirm);
+                confirm_until = now + CONFIRM_TIMEOUT_MS;   // untouched: back to the game
+            }
             return;
         case A_SCORE: if (tap) go(View::End); return;
         case A_UNDO: {
@@ -766,8 +801,12 @@ static void act(Act a, lv_event_code_t code) {
             if (!tap) return;
             int r = g.round();
             if (g.end_turn()) {
+                if (g.round() != r) {   // the wipe routes once the card covers the screen
+                    round_wipe(g.round());
+                    save();
+                    return;
+                }
                 route();
-                if (g.round() != r) round_wipe(g.round());
             } else {
                 go(View::Confirm);
             }
@@ -813,7 +852,17 @@ void ui_init(const uint8_t *saved, size_t saved_len, SaveFn fn) {
 }
 
 void ui_tick(uint32_t t) {
+    if (play_last && g.started() && !g.over()) g.add_playtime_ms(t - play_last);
+    play_last = t ? t : 1;
     now = t;
+    if (now - play_saved_at >= PLAYTIME_SAVE_MS) {   // playtime only reaches flash once a minute
+        play_saved_at = now;
+        save();
+    }
+    if (view == View::Confirm && confirm_until && (int32_t)(now - confirm_until) >= 0) {
+        confirm_until = 0;
+        route();
+    }
     if (banner[0] && now >= banner_until) {
         banner[0] = 0;
         if (view == View::Board) update_board();

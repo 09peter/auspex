@@ -3,7 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
-static const uint8_t MAGIC[3] = {'A', 'X', '2'};  // AX1 saves (with phases) are not loaded
+static const uint8_t MAGIC[3] = {'A', 'X', '3'};      // + playtime
+static const uint8_t MAGIC_V2[3] = {'A', 'X', '2'};   // still loaded (playtime 0); AX1 (phases) is not
 
 bool Snapshot::operator==(const Snapshot &o) const { return memcmp(this, &o, sizeof(Snapshot)) == 0; }
 
@@ -18,6 +19,7 @@ void Game::start(int first_player) {
     s_.round = 1;
     s_.pending = 1;
     undo_n_ = 0;
+    play_ms_ = 0;
     started_ = true;
 }
 
@@ -94,28 +96,53 @@ int Game::winner() const {
     return a == b ? -1 : (a > b ? 0 : 1);
 }
 
+void Game::add_playtime_ms(uint32_t ms) {
+    if (!started_ || s_.over) return;
+    if (play_ms_ + ms < play_ms_) play_ms_ = UINT32_MAX;  // ~49 days: saturate
+    else play_ms_ += ms;
+}
+
+void Game::playtime_text(char *out, size_t len) const {
+    uint32_t m = playtime_s() / 60;
+    snprintf(out, len, "%u:%02u", (unsigned)(m / 60), (unsigned)(m % 60));
+}
+
 void Game::qr_payload(char *out, size_t len) const {
-    snprintf(out, len, "40K;R%d;P1=%d:%d+%d;P2=%d:%d+%d", s_.round, vp(0), s_.prim[0], s_.sec[0], vp(1), s_.prim[1],
-             s_.sec[1]);
+    char t[16];
+    playtime_text(t, sizeof t);
+    snprintf(out, len, "40K;R%d;P1=%d:%d+%d;P2=%d:%d+%d;T=%s", s_.round, vp(0), s_.prim[0], s_.sec[0], vp(1),
+             s_.prim[1], s_.sec[1], t);
 }
 
 void Game::dump(uint8_t *out) const {
     memcpy(out, MAGIC, 3);
     memcpy(out + 3, &s_, sizeof(Snapshot));
+    uint8_t *t = out + 3 + sizeof(Snapshot);
+    for (int i = 0; i < 4; i++) t[i] = (uint8_t)(play_ms_ >> (8 * i));
     uint8_t sum = 0;
-    for (size_t i = 0; i < sizeof(Snapshot); i++) sum += out[3 + i];
-    out[3 + sizeof(Snapshot)] = sum;
+    for (size_t i = 0; i < sizeof(Snapshot) + 4; i++) sum += out[3 + i];
+    out[SAVE_SIZE - 1] = sum;
 }
 
 bool Game::load(const uint8_t *d, size_t len) {
-    if (!d || len < SAVE_SIZE || memcmp(d, MAGIC, 3) != 0) return false;
+    const size_t v2_size = 3 + sizeof(Snapshot) + 1;
+    if (!d) return false;
+    bool v3 = len >= SAVE_SIZE && memcmp(d, MAGIC, 3) == 0;
+    bool v2 = !v3 && len >= v2_size && memcmp(d, MAGIC_V2, 3) == 0;
+    if (!v3 && !v2) return false;
+    size_t body = sizeof(Snapshot) + (v3 ? 4 : 0);
     uint8_t sum = 0;
-    for (size_t i = 0; i < sizeof(Snapshot); i++) sum += d[3 + i];
-    if (sum != d[3 + sizeof(Snapshot)]) return false;
+    for (size_t i = 0; i < body; i++) sum += d[3 + i];
+    if (sum != d[3 + body]) return false;
     Snapshot s;
     memcpy(&s, d + 3, sizeof(Snapshot));
     if (s.round < 1 || s.round > rules::ROUNDS || s.turn > 1 || s.first > 1 || s.pending > 1 || s.over > 1) return false;
     s_ = s;
+    play_ms_ = 0;
+    if (v3) {
+        const uint8_t *t = d + 3 + sizeof(Snapshot);
+        play_ms_ = (uint32_t)t[0] | ((uint32_t)t[1] << 8) | ((uint32_t)t[2] << 16) | ((uint32_t)t[3] << 24);
+    }
     undo_n_ = 0;
     started_ = true;
     return true;

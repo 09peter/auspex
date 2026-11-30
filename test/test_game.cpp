@@ -75,7 +75,7 @@ int main() {
     g.finish();
     CHECK(g.over() && g.winner() == 0);
     g.qr_payload(msg, sizeof msg);
-    CHECK(strcmp(msg, "40K;R5;P1=9:5+4;P2=0:0+0") == 0);
+    CHECK(strcmp(msg, "40K;R5;P1=9:5+4;P2=0:0+0;T=0:00") == 0);
     CHECK(g.undo(msg, sizeof msg) && strcmp(msg, "UNDONE · END") == 0 && !g.over());
 
     // old save format (with phases) is rejected
@@ -100,11 +100,42 @@ int main() {
     for (int i = 0; i < Game::UNDO_DEPTH + 10; i++) g.add_cp(0, 1);
     CHECK(g.undo_depth() == (size_t)Game::UNDO_DEPTH);
 
-    // longest QR payload still fits a version-3 code (42 bytes at level M)
+    // playtime: counts while unfinished, stops at the end, survives save/load, not undone
+    g.start(0);
+    g.add_playtime_ms(2 * 3600000u + 35 * 60000u + 59000u);
+    g.add_cp(0, 1);
+    g.undo(msg, sizeof msg);
+    g.playtime_text(msg, sizeof msg);
+    CHECK(strcmp(msg, "2:35") == 0);
+    {
+        uint8_t d3[Game::SAVE_SIZE];
+        g.dump(d3);
+        Game r;
+        CHECK(r.load(d3, sizeof d3) && r.playtime_s() == g.playtime_s());
+    }
+    g.finish();
+    g.add_playtime_ms(600000);
+    CHECK(g.playtime_s() == 2 * 3600 + 35 * 60 + 59);
+    {   // a v0.2-v0.4 save (AX2, no playtime) still loads
+        uint8_t d2[3 + sizeof(Snapshot) + 1];
+        Snapshot s = g.snapshot();
+        s.over = 0;
+        memcpy(d2, "AX2", 3);
+        memcpy(d2 + 3, &s, sizeof s);
+        uint8_t sum = 0;
+        for (size_t i = 0; i < sizeof s; i++) sum += d2[3 + i];
+        d2[3 + sizeof s] = sum;
+        Game r;
+        CHECK(r.load(d2, sizeof d2) && r.playtime_s() == 0 && r.round() == g.round());
+    }
+
+    // longest QR payload (playtime included) fits a version-4 code (62 bytes at level M)
     g.start(0);
     g.add_primary(0, 250); g.add_secondary(0, 250); g.add_primary(1, 250); g.add_secondary(1, 250);
     g.qr_payload(msg, sizeof msg);
-    CHECK(strlen(msg) <= 42);
+    g.add_playtime_ms(99u * 3600000u);
+    g.qr_payload(msg, sizeof msg);
+    CHECK(strlen(msg) <= 62);
 
     printf("game tests OK\n");
     return 0;

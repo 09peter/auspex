@@ -20,7 +20,7 @@ struct Snapshot {
 class Game {
 public:
     static constexpr int UNDO_DEPTH = 30;
-    static constexpr size_t SAVE_SIZE = 3 + sizeof(Snapshot) + 1;  // magic, state, checksum
+    static constexpr size_t SAVE_SIZE = 3 + sizeof(Snapshot) + 4 + 1;  // magic, state, playtime, checksum
 
     Game();
     void start(int first_player);
@@ -54,6 +54,11 @@ public:
     // Revert the last change. Writes a short description to `msg`, returns false if nothing to undo.
     bool undo(char *msg, size_t len);
 
+    // playtime: counted while the device runs and the game is unfinished; not part of undo
+    void add_playtime_ms(uint32_t ms);
+    uint32_t playtime_s() const { return play_ms_ / 1000; }
+    void playtime_text(char *out, size_t len) const;   // "h:mm"
+
     // results -------------------------------------------------------------
     int winner() const;     // 0 / 1, or -1 for a draw
     void qr_payload(char *out, size_t len) const;  // "40K;R5;P1=78:45+33;P2=64:40+24"
@@ -69,6 +74,7 @@ private:
 
     Snapshot s_;
     bool started_ = false;
+    uint32_t play_ms_ = 0;
     Snapshot undo_[UNDO_DEPTH];
     size_t undo_n_ = 0;
 };

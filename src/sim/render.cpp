@@ -125,15 +125,33 @@ int main(int argc, char **argv) {
     ui_debug_show(View::Screensaver);
     shot("11_screensaver");
 
-    ui_debug_show(View::Start);
-    ui_debug_wipe(3, 150);
-    shot_now("11b_wipe_150ms");
-    ui_debug_wipe(3, 260);
-    shot_now("11c_wipe_260ms");
-    ui_debug_wipe(3, 600);
-    shot_now("11d_wipe_600ms");
-    ui_debug_wipe(3, 1100);
-    shot_now("11e_wipe_done");
+    {   // the two screens around a round change (used for the transition mock-up)
+        Game keep = g;
+        g.add_secondary(1, 4);
+        ui_debug_show(View::End);
+        shot("20_end_r2_p2");
+        g.end_turn();
+        ui_debug_show(View::Start);
+        shot("21_start_r3");
+        g = keep;
+    }
+
+    {   // new-round transition frames: before = P2's end of turn in round 2
+        Game keep = g;
+        g.add_secondary(1, 4);
+        Game before = g;
+        const uint32_t at[] = {120, 220, 300, 500, 760, 860, 960, 1100};
+        for (uint32_t ms : at) {
+            g = before;
+            ui_debug_show(View::End);
+            g.end_turn();
+            ui_debug_wipe(3, ms);
+            char name[32];
+            snprintf(name, sizeof name, "11w_wipe_%04ums", (unsigned)ms);
+            shot_now(name);
+        }
+        g = keep;
+    }
     ui_debug_show(View::Confirm);
     shot("11f_confirm_early");
 
@@ -151,6 +169,7 @@ int main(int argc, char **argv) {
     ui_debug_show(View::Confirm);
     shot("14_confirm");
 
+    g.add_playtime_ms(2 * 3600000u + 47 * 60000u);
     g.finish();
     ui_debug_show(View::Result);
     shot("15_result");
