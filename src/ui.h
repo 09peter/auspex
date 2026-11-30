@@ -21,3 +21,4 @@ Game &ui_game();
 void ui_debug_show(View v, int player = 0);
 void ui_debug_banner(const char *text, bool alert);
 void ui_debug_drift(int dx, int dy);
+void ui_debug_wipe(int round, uint32_t at_ms);   // start the new-round wipe and run it for at_ms

@@ -1,2 +1,2 @@
 #pragma once
-#define AUSPEX_VERSION "0.3.0"
+#define AUSPEX_VERSION "0.4.0"

@@ -33,8 +33,16 @@ static void settle(int ms = 200) {
     lv_refr_now(nullptr);
 }
 
+static void shot_now(const char *name);
 static void shot(const char *name) {
     settle();
+    shot_now(name);
+}
+
+static void shot_now(const char *name) {
+    lv_obj_invalidate(lv_scr_act());
+    lv_obj_invalidate(lv_layer_top());
+    lv_refr_now(nullptr);
     char path[512];
     snprintf(path, sizeof path, "%s/%s.ppm", outdir, name);
     FILE *f = fopen(path, "wb");
@@ -116,6 +124,18 @@ int main(int argc, char **argv) {
 
     ui_debug_show(View::Screensaver);
     shot("11_screensaver");
+
+    ui_debug_show(View::Start);
+    ui_debug_wipe(3, 150);
+    shot_now("11b_wipe_150ms");
+    ui_debug_wipe(3, 260);
+    shot_now("11c_wipe_260ms");
+    ui_debug_wipe(3, 600);
+    shot_now("11d_wipe_600ms");
+    ui_debug_wipe(3, 1100);
+    shot_now("11e_wipe_done");
+    ui_debug_show(View::Confirm);
+    shot("11f_confirm_early");
 
     while (true) {                                     // play to the last turn
         if (g.pending()) { g.add_cp(0, 1); g.add_cp(1, 1); g.start_turn(); }

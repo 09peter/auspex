@@ -37,11 +37,12 @@ static const uint32_t PMID[2] = {0x2E6299, 0x995C25};   // the other player's sh
 static const uint32_t PSAVER[2] = {0x2A5888, 0x8A5420};
 
 static const int CX = 233, CY = 233;
+static const int PIP_R = 208;   // round pips radius (ring centre line is 224)
 
 // ---- actions -------------------------------------------------------------------
 enum Act : intptr_t {
     A_PICK1, A_PICK2, A_START, A_RESUME,
-    A_SCORE, A_UNDO, A_OPEN1, A_OPEN2, A_SPEND1, A_SPEND2, A_SETUP,
+    A_SCORE, A_UNDO, A_OPEN1, A_OPEN2, A_SPEND1, A_SPEND2, A_MENU,
     A_DONE, A_CONFIRM, A_ENDTURN, A_FINISH, A_BACK, A_NEWGAME,
     A_ROW = 100,   // stepper buttons: A_ROW + row * 2 + (plus ? 1 : 0); the row's player/field depend on the screen
 };
@@ -65,8 +66,11 @@ static uint32_t drift_at = 0;
 static int drift_i = 0;
 
 // ---- small builders ---------------------------------------------------------------------
-static lv_obj_t *screen() {
+static void on_event(lv_event_t *e);
+
+static lv_obj_t *screen(bool menu = false) {
     lv_obj_t *s = lv_obj_create(nullptr);
+    if (menu) lv_obj_add_event_cb(s, on_event, LV_EVENT_ALL, (void *)A_MENU);  // long press on empty space
     lv_obj_remove_style_all(s);
     lv_obj_set_size(s, 466, 466);
     lv_obj_set_style_bg_color(s, lv_color_hex(C_BG), 0);
@@ -101,7 +105,6 @@ static lv_obj_t *text(lv_obj_t *parent, const lv_font_t *font, uint32_t color, c
     return l;
 }
 
-static void on_event(lv_event_t *e);
 
 static lv_obj_t *button(lv_obj_t *parent, int x, int y, int w, int h, int radius, uint32_t bg, uint32_t bg_down, Act a) {
     lv_obj_t *b = box(parent, x, y, w, h, radius, bg);
@@ -182,8 +185,9 @@ static void vp_ring_update(VpRing &r, int active, int round) {
         int n = i + 1;
         int size = n < round ? 10 : (n == round ? 14 : 9);
         lv_obj_set_size(o, size, size);
-        float a = (-24 + i * 12) * (float)M_PI / 180.0f;
-        lv_obj_set_pos(o, CX + (int)lroundf(196 * sinf(a)) - size / 2, CY - (int)lroundf(196 * cosf(a)) - size / 2);
+        // pips sit just inside the ring, 10 deg apart: y 25..45, clear of the headers below them
+        float a = (-20 + i * 10) * (float)M_PI / 180.0f;
+        lv_obj_set_pos(o, CX + (int)lroundf(PIP_R * sinf(a)) - size / 2, CY - (int)lroundf(PIP_R * cosf(a)) - size / 2);
         if (n < round) {
             set_color(o, C_WHITE);
             lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
@@ -281,7 +285,7 @@ static int field_value(int p, Field f) { return f == F_CP ? g.cp(p) : f == F_PRI
 
 static void build_panel(Panel &P, PanelKind kind) {
     P.kind = kind;
-    lv_obj_t *s = P.s = screen();
+    lv_obj_t *s = P.s = screen(true);
     P.ring = nullptr;
     if (kind == K_PLAYER) P.ring = ring_arc(s, 1, 359, PCOL[0], 8);
     else vp_ring_make(s, P.vp);
@@ -396,7 +400,7 @@ static struct {
     VpRing ring; Side side[2]; Pill pill;
 } bd;
 static struct {
-    lv_obj_t *s; VpRing ring; Side side[2];
+    lv_obj_t *s, *sub; VpRing ring; Side side[2];
 } cf;
 static struct {
     lv_obj_t *s, *arc[2], *title, *score[2], *qr;
@@ -441,14 +445,14 @@ static void update_setup() {
 }
 
 static void build_board() {
-    lv_obj_t *s = bd.s = screen();
+    lv_obj_t *s = bd.s = screen(true);
     vp_ring_make(s, bd.ring);
     bd.head = lv_obj_create(s);
     lv_obj_remove_style_all(bd.head);
     lv_obj_set_pos(bd.head, 103, 50);
     lv_obj_set_size(bd.head, 260, 64);
     lv_obj_add_flag(bd.head, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(bd.head, on_event, LV_EVENT_ALL, (void *)A_SETUP);
+    lv_obj_add_event_cb(bd.head, on_event, LV_EVENT_ALL, (void *)A_MENU);
     bd.who = text(bd.head, &barlow_38, C_WHITE, "", 0, 4, 260);
     lv_obj_set_style_text_letter_space(bd.who, 2, 0);
     bd.round = text(bd.head, &barlow_16, C_MUTED, "", 0, 46, 260);
@@ -491,8 +495,10 @@ static void update_board() {
 static void build_confirm() {
     lv_obj_t *s = cf.s = screen();
     vp_ring_make(s, cf.ring);
-    lv_obj_t *t = text(s, &barlow_38, C_WHITE, "END GAME?", 0, 62);
+    lv_obj_t *t = text(s, &barlow_38, C_WHITE, "END GAME?", 0, 56);
     lv_obj_set_style_text_letter_space(t, 2, 0);
+    cf.sub = text(s, &barlow_16, C_MUTED, "", 0, 98);
+    lv_obj_set_style_text_letter_space(cf.sub, 2, 0);
     side_make(s, cf.side[0], 0, 34, A_BACK, A_BACK);
     side_make(s, cf.side[1], 1, 236, A_BACK, A_BACK);
     divider(s);
@@ -506,6 +512,9 @@ static void build_confirm() {
 static void update_confirm() {
     vp_ring_update(cf.ring, g.turn(), g.round());
     for (int p = 0; p < 2; p++) side_update(cf.side[p], p, false);
+    bool early = !g.last_turn() || g.pending();
+    if (early) lv_label_set_text_fmt(cf.sub, "EARLY END · ROUND %d · SCORES AS THEY ARE", g.round());
+    else lv_label_set_text(cf.sub, "");
 }
 
 static void build_result() {
@@ -570,6 +579,72 @@ static void update_saver() {
     static const int8_t path[8][2] = {{0, 0}, {1, -1}, {2, 0}, {1, 1}, {0, 2}, {-1, 1}, {-2, 0}, {-1, -1}};
     int dx = path[drift_i % 8][0] * DRIFT_PX / 2, dy = path[drift_i % 8][1] * DRIFT_PX / 2;
     lv_obj_set_pos(sv.wrap, CX - 200 + dx, CY - 85 + dy);
+}
+
+
+// ---- new-round wipe: a white band at 30 deg sweeps across, "ROUND n" appears behind it ----------------
+static const uint32_t WIPE_SWEEP_MS = 420;   // band crosses the screen
+static const uint32_t WIPE_TOTAL_MS = 950;   // then the round number holds briefly
+static const int WIPE_BAND = 120;            // band width, px
+static const float WIPE_SLANT = 0.5774f;     // tan(30 deg): horizontal shift per px of height
+static struct { lv_obj_t *layer, *word, *num; int x; bool shown; } wipe;
+
+static void wipe_draw(lv_event_t *e) {
+    lv_draw_ctx_t *ctx = lv_event_get_draw_ctx(e);
+    lv_draw_rect_dsc_t d;
+    lv_draw_rect_dsc_init(&d);
+    d.bg_color = lv_color_hex(C_WHITE);
+    d.bg_opa = LV_OPA_COVER;
+    const int H = 466, dx = (int)(H * WIPE_SLANT);
+    lv_point_t pts[4] = {{(lv_coord_t)(wipe.x), 0}, {(lv_coord_t)(wipe.x + WIPE_BAND), 0},
+                         {(lv_coord_t)(wipe.x + WIPE_BAND - dx), (lv_coord_t)H}, {(lv_coord_t)(wipe.x - dx), (lv_coord_t)H}};
+    lv_draw_polygon(ctx, &d, pts, 4);
+}
+
+static void wipe_step(void *, int32_t v) {
+    wipe.x = v;
+    // the text shows once the band's middle has passed the centre
+    if (!wipe.shown && v - (int)(233 * WIPE_SLANT) + WIPE_BAND / 2 > 233) {
+        wipe.shown = true;
+        show(wipe.word, true);
+        show(wipe.num, true);
+    }
+    lv_obj_invalidate(wipe.layer);
+}
+
+static void wipe_done(lv_anim_t *) {
+    if (wipe.layer) lv_obj_del(wipe.layer);
+    wipe.layer = nullptr;
+}
+
+static void round_wipe(int round) {
+    if (wipe.layer) wipe_done(nullptr);
+    wipe.layer = box(lv_layer_top(), 0, 0, 466, 466, 0, C_BG);   // opaque: only the band and text redraw
+    lv_obj_add_flag(wipe.layer, LV_OBJ_FLAG_CLICKABLE);           // swallow taps while it plays
+    lv_obj_add_event_cb(wipe.layer, wipe_draw, LV_EVENT_DRAW_MAIN_END, nullptr);
+    wipe.word = text(wipe.layer, &barlow_22, C_MUTED, "ROUND", 0, 132);
+    lv_obj_set_style_text_letter_space(wipe.word, 8, 0);
+    wipe.num = text(wipe.layer, &barlow_150, C_WHITE, "", 0, 170);
+    lv_label_set_text_fmt(wipe.num, "%d", round);
+    show(wipe.word, false);
+    show(wipe.num, false);
+    wipe.shown = false;
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, wipe.layer);
+    lv_anim_set_exec_cb(&a, wipe_step);
+    lv_anim_set_values(&a, -WIPE_BAND, 466 + (int)(466 * WIPE_SLANT));
+    lv_anim_set_time(&a, WIPE_SWEEP_MS);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+    lv_anim_start(&a);
+    lv_anim_t b;   // remove the layer after the hold
+    lv_anim_init(&b);
+    lv_anim_set_var(&b, wipe.layer);
+    lv_anim_set_values(&b, 0, 1);
+    lv_anim_set_time(&b, 1);
+    lv_anim_set_delay(&b, WIPE_TOTAL_MS);
+    lv_anim_set_ready_cb(&b, wipe_done);
+    lv_anim_start(&b);
 }
 
 // ---- controller ---------------------------------------------------------------------------------------
@@ -655,8 +730,8 @@ static void act(Act a, lv_event_code_t code) {
         case A_PICK1: case A_PICK2: if (tap) { first_pick = a == A_PICK2; update_setup(); } return;
         case A_START: if (tap) { g.start(first_pick); can_resume = true; route(); } break;
         case A_RESUME: if (tap && can_resume) route(); return;
-        case A_SETUP:
-            if (code == LV_EVENT_LONG_PRESSED) { can_resume = true; go(View::Setup); }
+        case A_MENU:   // long press on any non-stepper spot: end the game now (asks first)
+            if (code == LV_EVENT_LONG_PRESSED && g.started() && !g.over()) go(View::Confirm);
             return;
         case A_SCORE: if (tap) go(View::End); return;
         case A_UNDO: {
@@ -665,8 +740,12 @@ static void act(Act a, lv_event_code_t code) {
             if (g.undo(m, sizeof m)) { set_banner(m, false); route(); }
             break;
         }
-        case A_OPEN1: case A_OPEN2: if (tap) { edit_p = a == A_OPEN2; go(View::Player); } return;
+        case A_OPEN1: case A_OPEN2:
+            if (code == LV_EVENT_LONG_PRESSED) { act(A_MENU, code); return; }
+            if (tap) { edit_p = a == A_OPEN2; go(View::Player); }
+            return;
         case A_SPEND1: case A_SPEND2: {
+            if (code == LV_EVENT_LONG_PRESSED) { act(A_MENU, code); return; }
             if (!tap) return;
             int p = a == A_SPEND2;
             char m[48];
@@ -683,13 +762,19 @@ static void act(Act a, lv_event_code_t code) {
         }
         case A_DONE: if (tap) go(View::Board); return;
         case A_CONFIRM: if (tap) { g.start_turn(); route(); } break;
-        case A_ENDTURN:
+        case A_ENDTURN: {
             if (!tap) return;
-            if (g.end_turn()) route();
-            else go(View::Confirm);
+            int r = g.round();
+            if (g.end_turn()) {
+                route();
+                if (g.round() != r) round_wipe(g.round());
+            } else {
+                go(View::Confirm);
+            }
             break;
+        }
         case A_FINISH: if (tap) { g.finish(); route(); } break;
-        case A_BACK: if (tap) go(View::Board); return;
+        case A_BACK: if (tap) route(); return;
         case A_NEWGAME: if (tap) { can_resume = false; go(View::Setup); } return;
         default: return;
     }
@@ -770,6 +855,18 @@ void ui_debug_show(View v, int player) {
 void ui_debug_banner(const char *t, bool alert) {
     set_banner(t, alert);
     refresh();
+}
+
+void ui_debug_wipe(int round, uint32_t at_ms) {
+    round_wipe(round);
+#if !LV_TICK_CUSTOM   // host renderer drives the clock itself
+    for (uint32_t t = 0; t < at_ms; t += 10) {
+        lv_tick_inc(10);
+        lv_timer_handler();
+    }
+#else
+    (void)at_ms;
+#endif
 }
 
 void ui_debug_drift(int, int) {

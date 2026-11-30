@@ -54,7 +54,9 @@ tools/package.sh                     # installer site into site/ (open site/inde
 - **End of turn:** SCORE opens both players' secondaries (hold ± = steps of 5); END TURN hands over.
   On the very last turn the player going last also scores primary here, then it asks to finish.
   **UNDO** reverts the last change (30 deep).
-- Hold the turn name: back to the new-game screen (RESUME returns to the game).
+- A new round plays a short wipe (white band at 30°, then "ROUND n", under 1 s).
+- **End early** (concession): long-press anywhere that isn't a ± button. "END GAME?" asks first;
+  FINISH goes to the result with the scores as they are, BACK returns. A new game starts from the result.
 - **Power:** 30 s untouched → dim screen with a large score (moves a few px every minute against burn-in);
   3 min → panel off, CPU light-sleeps, a tap wakes it; 60 min → save and full power-off
   (press PWR). The tap that wakes the screen never presses a button.
