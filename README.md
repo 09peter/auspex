@@ -4,20 +4,12 @@ A round score puck for Warhammer 40,000 on the **Waveshare ESP32-S3-Touch-AMOLED
 rounds, phases, CP and VP (primary/secondary) for two players, undo, a saved game that
 survives power-off, and the final result as a QR code.
 
-Flash it from the browser: **https://YOUR-USER.github.io/YOUR-REPO/** (Chrome or Edge on a computer).
+Flash it from the browser: **https://09peter.github.io/auspex/** (Chrome or Edge on a computer).
 
-## Push to GitHub (first time)
+## Publishing
 
-```bash
-# create an empty repo on github.com first (no README), then:
-git remote add origin https://github.com/YOUR-USER/YOUR-REPO.git
-git push -u origin main
-```
-
-Then in the repo on GitHub: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
-The workflow (`.github/workflows/build.yml`) runs the tests, builds the firmware and publishes
-the installer page. After the first green run the page is live at the address above
-(also shown in the workflow run, under *deploy*).
+Every push to `main` runs the tests, builds the firmware and updates the installer page
+(`.github/workflows/build.yml`, Pages source: GitHub Actions).
 
 Releases: push a tag and the full image is attached to a GitHub Release.
 
