@@ -1,7 +1,7 @@
 # Auspex
 
 A round score puck for Warhammer 40,000 on the **Waveshare ESP32-S3-Touch-AMOLED-1.75**:
-rounds, phases, CP and VP (primary/secondary) for two players, undo, a saved game that
+rounds, turns, CP and VP (primary/secondary) for two players, undo, a saved game that
 survives power-off, and the final result as a QR code.
 
 Flash it from the browser: **https://09peter.github.io/auspex/** (Chrome or Edge on a computer).
@@ -33,7 +33,7 @@ tools/package.sh                     # installer site into site/ (open site/inde
 
 | Path | What |
 |---|---|
-| `src/game.*` | Rules and state: rounds, turns, phases, CP/VP, undo, save format. No hardware. |
+| `src/game.*` | Rules and state: rounds, turns, CP/VP, undo, save format. No hardware. |
 | `src/ui.*` | All screens (LVGL 8). No hardware: the same code runs in the PC renderer. |
 | `src/main.cpp` | Board glue: panel, touch, PMIC, save, power states. **Power knobs at the top.** |
 | `src/board.h` | Pin map. |
@@ -46,12 +46,14 @@ tools/package.sh                     # installer site into site/ (open site/inde
 ## Behaviour
 
 - **Boot:** a game in progress resumes on its screen; otherwise pick who goes first and START.
-- **Command phase:** per-player CP gain (default +1), CONFIRM or SKIP.
-- **Scoreboard:** the ring half of the active player lights up; pips at the top show the round.
-  Tap a side to edit that player's CP / primary / secondary (hold ± on VP = steps of 5).
-- **NEXT** names the phase it moves to. **UNDO** reverts the last change (30 deep).
-- Hold the phase name: back to the new-game screen (RESUME returns to the game).
-- **Power:** 30 s untouched → dim glance screen (moves a few px every minute against burn-in);
+- **Start of turn:** per-player CP gain (default +1), CONFIRM or SKIP.
+- **During the turn:** the outer ring is the VP split (P1 left, P2 right, active player in full colour);
+  pips at the top show the round. Tap a side to edit that player's CP / primary / secondary
+  at any time (hold ± on VP = steps of 5).
+- **End of turn:** SCORE opens the active player's primary, secondary and CP; END TURN hands over.
+  After the last turn of round 5 it asks to finish. **UNDO** reverts the last change (30 deep).
+- Hold the turn name: back to the new-game screen (RESUME returns to the game).
+- **Power:** 30 s untouched → dim screen with a large score (moves a few px every minute against burn-in);
   3 min → panel off, CPU light-sleeps, a tap wakes it; 60 min → save and full power-off
   (press PWR). The tap that wakes the screen never presses a button.
   Short PWR press: screen off. Hold PWR 4 s: hard off (handled by the PMIC).
@@ -61,7 +63,7 @@ tools/package.sh                     # installer site into site/ (open site/inde
 
 ## Rules knobs
 
-`src/game.h`: `ROUNDS`, `PHASES` (names in `game.cpp`), `CP_GAIN`. Not checked against the
+`src/game.h`: `ROUNDS`, `CP_GAIN`. Not checked against the
 current edition's rules: change them if they differ.
 
 ## Not yet verified on hardware

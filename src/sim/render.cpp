@@ -68,15 +68,17 @@ int main(int argc, char **argv) {
 
     Game &g = ui_game();
     g.start(0);
-    g.command_gain(3, 1);
-    g.next_phase();                                    // R1 P1 movement
-    for (int i = 0; i < 4; i++) g.next_phase();        // -> P2 command
-    g.command_gain(1, 1);
-    for (int i = 0; i < 5; i++) g.next_phase();        // -> R2 P1 command
-    g.command_gain(1, 1);
-    g.next_phase();                                    // R2 P1 movement
-    g.add_primary(0, 15); g.add_secondary(0, 9);
-    g.add_primary(1, 10); g.add_secondary(1, 8);
+    g.command_gain(3, 1);                              // R1 P1
+    g.add_primary(0, 5);
+    g.end_turn();
+    g.command_gain(1, 1);                              // R1 P2
+    g.add_primary(1, 5); g.add_secondary(1, 3);
+    g.end_turn();
+    ui_debug_show(View::Command);
+    shot("04_command");
+    g.command_gain(1, 1);                              // R2 P1 playing
+    g.add_primary(0, 10); g.add_secondary(0, 9);
+    g.add_primary(1, 5); g.add_secondary(1, 5);
     g.add_cp(0, -2);
     ui_debug_show(View::Board);
     shot("02_board_p1");
@@ -84,45 +86,44 @@ int main(int argc, char **argv) {
     ui_debug_show(View::Player, 0);
     shot("03_player_p1");
 
-    ui_debug_show(View::Command);
-    shot("04_command");
+    ui_debug_show(View::Score, 0);
+    shot("05_score_end_of_turn");
 
-    ui_debug_banner("UNDONE · P1 CP 4 › 3", false);
     ui_debug_show(View::Board);
     ui_debug_banner("UNDONE · P1 CP 4 › 3", false);
-    shot("05_undo");
+    shot("06_undo");
 
     ui_debug_banner("", false);
     ui_set_battery(8, false);
     lv_tick_inc(5000);
     ui_tick(100000);
     ui_debug_show(View::Board);
-    shot("06_low_battery");
+    shot("07_low_battery");
     ui_set_battery(82, false);
 
-    for (int i = 0; i < 3; i++) g.next_phase();        // -> R2 P1 fight
-    g.next_phase();                                    // -> P2 command
-    g.command_gain(0, 0);
-    g.next_phase(); g.next_phase();                    // P2 shooting
+    g.end_turn();
+    g.command_gain(0, 0);                              // R2 P2 playing
     ui_debug_show(View::Board);
-    shot("07_board_p2");
+    shot("08_board_p2");
 
     ui_debug_show(View::Screensaver);
-    shot("08_screensaver");
+    shot("09_screensaver");
 
-    // play to the end
-    while (true) {
+    while (true) {                                     // play to the last turn
         if (g.pending()) g.command_gain(1, 1);
-        if (!g.next_phase()) break;
+        if (g.last_turn()) break;
+        g.end_turn();
     }
-    g.add_primary(0, 21); g.add_secondary(0, 33);
-    g.add_primary(1, 30); g.add_secondary(1, 16);
+    g.add_primary(0, 21); g.add_secondary(0, 24);
+    g.add_primary(1, 25); g.add_secondary(1, 8);
+    ui_debug_show(View::Board);
+    shot("10_board_last_turn");
     ui_debug_show(View::Confirm);
-    shot("09_confirm");
+    shot("11_confirm");
 
     g.finish();
     ui_debug_show(View::Result);
-    shot("10_result");
+    shot("12_result");
 
     // widest numbers
     g.start(1);
@@ -130,9 +131,9 @@ int main(int argc, char **argv) {
     g.add_cp(0, 12); g.add_cp(1, 10);
     g.command_gain(0, 0);
     ui_debug_show(View::Board);
-    shot("11_board_wide_numbers");
-    ui_debug_show(View::Player, 1);
-    shot("12_player_p2_wide");
+    shot("13_board_wide_numbers");
+    ui_debug_show(View::Screensaver);
+    shot("14_screensaver_wide");
     printf("saves=%zu\n", saves);
     return 0;
 }

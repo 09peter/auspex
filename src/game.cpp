@@ -3,11 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-namespace rules {
-const char *const PHASE_NAMES[PHASES] = {"COMMAND", "MOVEMENT", "SHOOTING", "CHARGE", "FIGHT"};
-}
-
-static const uint8_t MAGIC[3] = {'A', 'X', '1'};
+static const uint8_t MAGIC[3] = {'A', 'X', '2'};  // AX1 saves (with phases) are not loaded
 
 bool Snapshot::operator==(const Snapshot &o) const { return memcmp(this, &o, sizeof(Snapshot)) == 0; }
 
@@ -56,14 +52,11 @@ void Game::command_gain(int g1, int g2) {
     }
 }
 
-bool Game::next_phase() {
-    if (s_.phase == rules::PHASES - 1 && is_last_turn() && s_.round >= rules::ROUNDS) return false;
+bool Game::last_turn() const { return is_last_turn() && s_.round >= rules::ROUNDS; }
+
+bool Game::end_turn() {
+    if (last_turn()) return false;
     push();
-    if (s_.phase < rules::PHASES - 1) {
-        s_.phase++;
-        return true;
-    }
-    s_.phase = 0;
     s_.pending = 1;
     if (is_last_turn()) {
         s_.round++;
@@ -97,7 +90,7 @@ bool Game::undo(char *msg, size_t len) {
     else if (before.pending != after.pending)
         snprintf(msg, len, "UNDONE · CP GAIN");
     else
-        snprintf(msg, len, "UNDONE · %s", after.over ? "END" : "PHASE");
+        snprintf(msg, len, "UNDONE · %s", after.over ? "END" : "CHANGE");
     return true;
 }
 
@@ -126,7 +119,7 @@ bool Game::load(const uint8_t *d, size_t len) {
     if (sum != d[3 + sizeof(Snapshot)]) return false;
     Snapshot s;
     memcpy(&s, d + 3, sizeof(Snapshot));
-    if (s.round < 1 || s.round > rules::ROUNDS || s.turn > 1 || s.first > 1 || s.phase >= rules::PHASES) return false;
+    if (s.round < 1 || s.round > rules::ROUNDS || s.turn > 1 || s.first > 1 || s.pending > 1 || s.over > 1) return false;
     s_ = s;
     undo_n_ = 0;
     started_ = true;

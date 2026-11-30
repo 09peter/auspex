@@ -16,7 +16,7 @@ static int walk_to_end(Game &g, int turns[][2], int *n) {
             (*n)++;
             g.command_gain(1, 1);
         }
-        if (!g.next_phase()) return 0;
+        if (!g.end_turn()) return 0;
     }
 }
 
@@ -40,7 +40,7 @@ int main() {
     CHECK(g.undo_depth() == depth);
     CHECK(g.undo(msg, sizeof msg) && strcmp(msg, "UNDONE · P2 CP 0 › 1") == 0);
 
-    // full game: 5 rounds x 2 turns x 5 phases
+    // full game: 5 rounds x 2 turns
     g.start(0);
     g.add_primary(0, 5);
     g.add_secondary(0, 4);
@@ -49,10 +49,10 @@ int main() {
     walk_to_end(g, turns, &n);
     CHECK(n == 10);
     for (int i = 0; i < 10; i++) CHECK(turns[i][0] == i / 2 + 1 && turns[i][1] == i % 2);
-    CHECK(g.round() == 5 && g.turn() == 1 && g.phase() == 4);
+    CHECK(g.round() == 5 && g.turn() == 1 && g.last_turn());
     CHECK(g.cp(0) == 10 && g.cp(1) == 10);
     Snapshot before = g.snapshot();
-    CHECK(!g.next_phase() && g.snapshot() == before);
+    CHECK(!g.end_turn() && g.snapshot() == before);
 
     // save / load round trip; corruption and erased flash rejected
     uint8_t d[Game::SAVE_SIZE];
@@ -72,12 +72,19 @@ int main() {
     CHECK(strcmp(msg, "40K;R5;P1=9:5+4;P2=0:0+0") == 0);
     CHECK(g.undo(msg, sizeof msg) && strcmp(msg, "UNDONE · END") == 0 && !g.over());
 
+    // old save format (with phases) is rejected
+    {
+        uint8_t old[Game::SAVE_SIZE + 1] = {'A', 'X', '1'};
+        CHECK(!Game().load(old, sizeof old));
+    }
+
     // second player first
     g.start(1);
     g.command_gain(0, 0);
-    for (int i = 0; i < 5; i++) g.next_phase();
+    CHECK(!g.last_turn());
+    g.end_turn();
     CHECK(g.turn() == 0 && g.round() == 1 && g.pending());
-    CHECK(g.undo(msg, sizeof msg) && strcmp(msg, "UNDONE · TURN") == 0 && g.turn() == 1 && g.phase() == 4);
+    CHECK(g.undo(msg, sizeof msg) && strcmp(msg, "UNDONE · TURN") == 0 && g.turn() == 1 && !g.pending());
 
     // undo depth bounded, oldest entries dropped
     for (int i = 0; i < Game::UNDO_DEPTH + 10; i++) g.add_cp(0, 1);

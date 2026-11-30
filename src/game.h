@@ -1,4 +1,5 @@
-// Auspex game state: rounds, turns, phases, CP, VP, undo, save format.
+// Auspex game state: rounds, turns, CP, VP, undo, save format.
+// A turn is: start (CP gain prompt) -> play -> end (scoring) -> next player's turn.
 // Plain C++, no Arduino or LVGL: compiled on the board and in the host tests.
 #pragma once
 #include <stddef.h>
@@ -6,14 +7,12 @@
 
 namespace rules {
 constexpr int ROUNDS = 5;
-constexpr int PHASES = 5;
-constexpr int CP_GAIN = 1;     // default per-player gain offered in each command phase
+constexpr int CP_GAIN = 1;     // default per-player CP gain offered at the start of each turn
 constexpr int MAX_VALUE = 250; // CP / VP clamp (fits a byte in the save)
-extern const char *const PHASE_NAMES[PHASES];
 }  // namespace rules
 
 struct Snapshot {
-    uint8_t round, turn, first, phase, pending, over;
+    uint8_t round, turn, first, pending, over;
     uint8_t cp[2], prim[2], sec[2];
     bool operator==(const Snapshot &o) const;
 };
@@ -31,8 +30,7 @@ public:
     int round() const { return s_.round; }
     int turn() const { return s_.turn; }      // player (0 or 1) whose turn it is
     int first() const { return s_.first; }
-    int phase() const { return s_.phase; }    // 0..PHASES-1
-    bool pending() const { return s_.pending; }  // command-phase CP prompt not answered yet
+    bool pending() const { return s_.pending; }  // start-of-turn CP prompt not answered yet
     bool over() const { return s_.over; }
     int cp(int p) const { return s_.cp[p]; }
     int primary(int p) const { return s_.prim[p]; }
@@ -46,7 +44,8 @@ public:
     void add_primary(int p, int n);
     void add_secondary(int p, int n);
     void command_gain(int gain_p1, int gain_p2);   // answer the prompt; (0, 0) = skip
-    bool next_phase();      // false (and no change) when the game is at its very end
+    bool end_turn();        // false (and no change) after the very last turn
+    bool last_turn() const;  // the final turn of the game
     void finish();
     // Revert the last change. Writes a short description to `msg`, returns false if nothing to undo.
     bool undo(char *msg, size_t len);
