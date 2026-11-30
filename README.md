@@ -58,12 +58,18 @@ tools/package.sh                     # installer site into site/ (open site/inde
   30° edge (eased), holds, then wipes off to the right revealing the start-of-turn screen.
   It bypasses LVGL for speed (pre-rendered into PSRAM, only the swept strip is sent each frame,
   CPU at 240 MHz for that second). The serial log prints `[wipe] N frames in M ms (F fps)`.
-- **End early** (concession): long-press anywhere that isn't a ± button. "END GAME?" asks first;
-  FINISH goes to the result with the scores as they are, BACK returns; untouched for 10 s it returns
-  by itself. A new game starts from the result.
+- The waiting player's numbers are dimmed; a number that changes flashes its player's colour and
+  drops into place (~0.2 s). While charging, a bolt and the battery % sit next to UNDO.
+- **Menu:** long-press anywhere that isn't a ± button (also on the start screen). Battery % with an
+  estimate of the time left (from the drain rate since the last charge; it shows after the first ~2 %),
+  brightness LOW / MID / HIGH, player colours (tap P1 / P2 to cycle through six), END GAME, BACK.
+  Settings are stored separately from the game. Untouched for 15 s it closes by itself.
+- **End of game:** "END GAME?" (after the last turn, or END GAME in the menu to concede) has a
+  BATTLE READY toggle per player (+10 VP). FINISH plays the same wipe as a new round, with the winner
+  card in the winner's colour, then the result. A new game starts from the result.
 - **Playtime:** counted while the game is unfinished and the puck is on (screensaver and screen-off
   included, full power-off not). Saved once a minute. Shown as "PLAYTIME h:mm" on the result and
-  added to the QR as `;T=h:mm`.
+  added to the QR as `;T=h:mm`. QR: `40K;R5;P1=VP:primary+secondary+ready;P2=…;T=h:mm`.
 - **Power:** 30 s untouched → dim screen with a large score (moves a few px every minute against burn-in);
   3 min → panel off, CPU light-sleeps, a tap wakes it; 60 min → save and full power-off
   (press PWR). The tap that wakes the screen never presses a button.

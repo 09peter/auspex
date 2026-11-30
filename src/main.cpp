@@ -22,8 +22,8 @@ static const uint32_t OFF_AFTER_MS = 3UL * 60 * 1000;      // no tap: panel off,
 static const uint32_t HARD_OFF_AFTER_MS = 60UL * 60 * 1000;  // no tap: save + full power-off (PWR to turn on)
 static const uint32_t BATTERY_EVERY_MS = 30UL * 1000;
 static const int CRITICAL_BATTERY = 3;                     // percent: save + power off
-static const uint8_t BRIGHT_ACTIVE = 220;                  // CO5300 brightness 0..255
-static const uint8_t BRIGHT_SAVER = 110;
+static const uint8_t BRIGHT_LEVELS[3] = {80, 150, 220};   // menu LOW / MID / HIGH, CO5300 0..255
+static uint8_t bright_active = BRIGHT_LEVELS[2];         // screensaver runs at half of this
 static const uint32_t CPU_ACTIVE_MHZ = 160;
 static const uint32_t CPU_IDLE_MHZ = 80;
 static const uint32_t CPU_ANIM_MHZ = 240;                  // only while the new-round transition plays
@@ -173,19 +173,25 @@ static void anim_end(int frames, uint32_t ms) {
 // ---- save ------------------------------------------------------------------------------------
 static void save(const uint8_t *data, size_t len) { prefs.putBytes("game", data, len); }
 
+static void settings_changed(const UiSettings &s) {
+    bright_active = BRIGHT_LEVELS[s.brightness];
+    if (gfx && power == Power::Active) gfx->setBrightness(bright_active);
+    prefs.putBytes("settings", &s, sizeof s);
+}
+
 // ---- power states --------------------------------------------------------------------------------
 static void set_power(Power p) {
     if (p == power) return;
     if (p == Power::Active) {
         setCpuFrequencyMhz(CPU_ACTIVE_MHZ);
         if (power == Power::Off) gfx->displayOn();
-        gfx->setBrightness(BRIGHT_ACTIVE);
+        gfx->setBrightness(bright_active);
         ui_screensaver(false);
         swallow = true;
         lv_disp_trig_activity(nullptr);
     } else if (p == Power::Saver) {
         ui_screensaver(true);
-        gfx->setBrightness(BRIGHT_SAVER);
+        gfx->setBrightness(bright_active / 2);
         setCpuFrequencyMhz(CPU_IDLE_MHZ);
     } else {
         gfx->setBrightness(0);
@@ -217,7 +223,6 @@ void setup() {
     gfx = new Arduino_CO5300(bus, PIN_LCD_RST, 0, SCREEN_W, SCREEN_H, LCD_COL_OFFSET, LCD_ROW_OFFSET, 0, 0);
     if (!gfx->begin(LCD_QSPI_HZ)) Serial.println("[lcd] begin failed");
     gfx->fillScreen(RGB565_BLACK);
-    gfx->setBrightness(BRIGHT_ACTIVE);
     setCpuFrequencyMhz(CPU_ACTIVE_MHZ);
 
     lvgl_begin();
@@ -226,7 +231,11 @@ void setup() {
     size_t n = prefs.getBytes("game", saved, sizeof saved);
     UiPlatform plat = {anim_blit, anim_alloc, anim_clock, anim_begin, anim_end};
     ui_set_platform(plat);
-    ui_init(n ? saved : nullptr, n, save);
+    UiSettings st = UI_SETTINGS_DEFAULT;
+    prefs.getBytes("settings", &st, sizeof st);
+    bright_active = BRIGHT_LEVELS[st.brightness < 3 ? st.brightness : 2];
+    gfx->setBrightness(bright_active);
+    ui_init(n ? saved : nullptr, n, save, st, settings_changed);   // validates st
     Serial.println("[auspex] v" AUSPEX_VERSION " ready");
 }
 

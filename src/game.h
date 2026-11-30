@@ -9,11 +9,13 @@ namespace rules {
 constexpr int ROUNDS = 5;
 constexpr int PRIMARY_FROM_ROUND = 2;  // primary is scored at the start of a turn from this round on
 constexpr int MAX_VALUE = 250; // CP / VP clamp (fits a byte in the save)
+constexpr int BATTLE_READY_VP = 10;  // painted army bonus, scored at the end
 }  // namespace rules
 
 struct Snapshot {
     uint8_t round, turn, first, pending, over;
     uint8_t cp[2], prim[2], sec[2];
+    uint8_t ready[2];   // battle ready VP: 0 or BATTLE_READY_VP
     bool operator==(const Snapshot &o) const;
 };
 
@@ -34,7 +36,8 @@ public:
     int cp(int p) const { return s_.cp[p]; }
     int primary(int p) const { return s_.prim[p]; }
     int secondary(int p) const { return s_.sec[p]; }
-    int vp(int p) const { return s_.prim[p] + s_.sec[p]; }
+    bool ready(int p) const { return s_.ready[p] != 0; }
+    int vp(int p) const { return s_.prim[p] + s_.sec[p] + s_.ready[p]; }
     const Snapshot &snapshot() const { return s_; }
     size_t undo_depth() const { return undo_n_; }
 
@@ -42,6 +45,7 @@ public:
     void add_cp(int p, int n);
     void add_primary(int p, int n);
     void add_secondary(int p, int n);
+    void set_ready(int p, bool on);   // battle ready bonus (undoable)
     void start_turn();      // confirm the start-of-turn screen
     bool end_turn();        // false (and no change) after the very last turn
     bool last_turn() const;  // the final turn of the game
@@ -60,7 +64,7 @@ public:
 
     // results -------------------------------------------------------------
     int winner() const;     // 0 / 1, or -1 for a draw
-    void qr_payload(char *out, size_t len) const;  // "40K;R5;P1=78:45+33;P2=64:40+24"
+    void qr_payload(char *out, size_t len) const;  // "40K;R5;P1=88:45+33+10;P2=64:40+24+0;T=2:47"
 
     // save format ---------------------------------------------------------
     void dump(uint8_t *out) const;                 // SAVE_SIZE bytes

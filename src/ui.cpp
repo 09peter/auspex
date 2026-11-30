@@ -30,10 +30,17 @@ static const int LOW_BATTERY = 15;        // percent
 #define C_MUTED 0x9AA3AF
 #define C_LINE 0x1E232B
 #define C_RED 0xFF6B6B
-static const uint32_t PCOL[2] = {0x4DA3FF, 0xFF9A3D};
-static const uint32_t PDIM[2] = {0x1C3550, 0x4A3018};
-static const uint32_t PMID[2] = {0x2E6299, 0x995C25};   // the other player's share of the VP ring
-static const uint32_t PSAVER[2] = {0x2A5888, 0x8A5420};
+#define C_WAIT 0x5E6570        // the waiting player's numbers
+#define C_CHARGE 0x4CD07D
+// player colours (menu): blue, orange, red, green, purple, yellow. Shades derive from the pick.
+static const uint32_t PALETTE[] = {0x4DA3FF, 0xFF9A3D, 0xFF5C5C, 0x4CD07D, 0xB48CFF, 0xF2D04B};
+static const int PALETTE_N = sizeof PALETTE / sizeof PALETTE[0];
+static uint32_t PCOL[2], PDIM[2], PMID[2], PSAVER[2];   // PMID: the other player's share of the VP ring
+
+static uint32_t shade(uint32_t c, int pct) {
+    uint32_t r = ((c >> 16) & 0xFF) * pct / 100, g = ((c >> 8) & 0xFF) * pct / 100, b = (c & 0xFF) * pct / 100;
+    return (r << 16) | (g << 8) | b;
+}
 
 static const int CX = 233, CY = 233;
 static const int PIP_R = 208;   // round pips radius (ring centre line is 224)
@@ -43,6 +50,7 @@ enum Act : intptr_t {
     A_PICK1, A_PICK2, A_START, A_RESUME,
     A_SCORE, A_UNDO, A_OPEN1, A_OPEN2, A_SPEND1, A_SPEND2, A_MENU,
     A_DONE, A_CONFIRM, A_ENDTURN, A_FINISH, A_BACK, A_NEWGAME,
+    A_READY1, A_READY2, A_COLOR1, A_COLOR2, A_ENDGAME, A_MENUBACK, A_BRIGHT,   // A_BRIGHT + level
     A_ROW = 100,   // stepper buttons: A_ROW + row * 2 + (plus ? 1 : 0); the row's player/field depend on the screen
 };
 
@@ -54,18 +62,26 @@ static View view = View::Setup;
 static View before_saver = View::Setup;
 static int first_pick = 0;
 static int edit_p = 0;
+static View menu_from = View::Setup;   // where the menu returns to
 static bool can_resume = false;
 static char banner[48] = "";
 static bool banner_alert = false;
 static uint32_t banner_until = 0;
 static uint32_t now = 0;
-static uint32_t confirm_until = 0;     // early-end confirm returns to the game after this (0 = no timeout)
+static uint32_t menu_until = 0;        // the menu closes itself after this
+static bool menu_dirty = false;        // colours changed: rebuild the screens when the menu closes
+static UiSettings settings = UI_SETTINGS_DEFAULT;
+static SettingsFn settings_fn = nullptr;
 static uint32_t play_last = 0;         // playtime bookkeeping
 static uint32_t play_saved_at = 0;
-static const uint32_t CONFIRM_TIMEOUT_MS = 10000;
+static const uint32_t MENU_TIMEOUT_MS = 15000;
+static const uint32_t POP_MS = 180;
 static const uint32_t PLAYTIME_SAVE_MS = 60000;
 static int battery = -1;
 static bool charging = false;
+static int est_pct = -1;               // battery estimate: reference reading (not charging)
+static uint32_t est_ms = 0;
+static int est_min = -1;               // minutes left, -1 = not known yet
 static uint32_t drift_at = 0;
 static int drift_i = 0;
 
@@ -155,6 +171,49 @@ static void show(lv_obj_t *o, bool on) {
     else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
 }
 
+// value pop: when a number changes it flashes the accent colour and drops 6 px into place
+struct Pop { lv_obj_t *o; lv_color_t to, from; };
+static Pop pops[24];   // one per number label (labels are rebuilt with the screens: slots get reused)
+
+static Pop &pop_of(lv_obj_t *o) {
+    static int next = 0;
+    for (Pop &p : pops)
+        if (p.o == o) return p;
+    Pop &p = pops[next++ % 24];
+    p.o = o;
+    return p;
+}
+
+static void pop_exec(void *var, int32_t v) {
+    lv_obj_t *o = (lv_obj_t *)var;
+    Pop &p = pop_of(o);
+    lv_obj_set_style_text_color(o, lv_color_mix(p.to, p.from, (uint8_t)v), 0);
+    lv_obj_set_style_translate_y(o, -6 * (255 - v) / 255, 0);
+}
+
+static void set_num(lv_obj_t *l, int value, uint32_t color, uint32_t accent) {
+    char t[8];
+    snprintf(t, sizeof t, "%d", value);
+    bool changed = strcmp(lv_label_get_text(l), t) != 0;
+    lv_label_set_text(l, t);
+    lv_anim_del(l, nullptr);
+    lv_obj_set_style_translate_y(l, 0, 0);
+    set_text_color(l, color);
+    if (!changed) return;
+    Pop &p = pop_of(l);
+    p.to = lv_color_hex(color);
+    p.from = lv_color_hex(accent);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, l);
+    lv_anim_set_exec_cb(&a, pop_exec);
+    lv_anim_set_values(&a, 0, 255);
+    lv_anim_set_time(&a, POP_MS);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+    lv_anim_start(&a);
+    pop_exec(l, 0);
+}
+
 static void divider(lv_obj_t *parent) { box(parent, 232, 146, 2, 140, 0, C_LINE); }
 
 // ---- shared widgets -------------------------------------------------------------------------
@@ -209,7 +268,7 @@ static void vp_ring_update(VpRing &r, int active, int round) {
 
 
 // ---- scoreboard side: name + VP (tap: edit panel), CP chip (tap: spend 1) ----------------------
-struct Side { lv_obj_t *btn, *vp, *chip, *cp; };
+struct Side { lv_obj_t *btn, *name, *vp, *chip, *cp; };
 
 static void side_make(lv_obj_t *s, Side &d, int p, int x, Act open, Act spend) {
     d.btn = button(s, x, 118, 196, 128, 24, C_BG, C_BTN, open);
@@ -217,7 +276,7 @@ static void side_make(lv_obj_t *s, Side &d, int p, int x, Act open, Act spend) {
     lv_obj_set_flex_align(d.btn, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(d.btn, 4, 0);
     lv_obj_set_style_pad_top(d.btn, 6, 0);
-    text(d.btn, &barlow_22, PCOL[p], p ? "P2" : "P1", 0, 0, 0, 2);
+    d.name = text(d.btn, &barlow_22, PCOL[p], p ? "P2" : "P1", 0, 0, 0, 2);
     d.vp = text(d.btn, &barlow_120, C_WHITE, "0", 0, 0, 0);
 
     // CP chip: a quiet pill so it reads as tappable; each tap spends 1
@@ -230,9 +289,11 @@ static void side_make(lv_obj_t *s, Side &d, int p, int x, Act open, Act spend) {
     lv_obj_set_style_pad_bottom(text(d.chip, &barlow_16, C_MUTED, "CP", 0, 0, 0, 2), 3, 0);
 }
 
-static void side_update(Side &d, int p, bool tappable) {
-    lv_label_set_text_fmt(d.vp, "%d", g.vp(p));
-    lv_label_set_text_fmt(d.cp, "%d", g.cp(p));
+// waiting: the player whose turn it is not, drawn dimmer
+static void side_update(Side &d, int p, bool tappable, bool waiting = false) {
+    set_text_color(d.name, waiting ? PMID[p] : PCOL[p]);
+    set_num(d.vp, g.vp(p), waiting ? C_WAIT : C_WHITE, PCOL[p]);
+    set_num(d.cp, g.cp(p), waiting ? C_MUTED : C_WHITE, PCOL[p]);
     if (tappable) {
         lv_obj_add_flag(d.btn, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(d.chip, LV_OBJ_FLAG_CLICKABLE);
@@ -346,7 +407,7 @@ static void update_panel(Panel &P) {
         lv_obj_set_y(R.plus, y);
         lv_obj_set_y(R.val, y + 10);
         lv_obj_set_y(R.cap, y + 50);
-        lv_label_set_text_fmt(R.val, "%d", field_value(R.p, R.f));
+        set_num(R.val, field_value(R.p, R.f), C_WHITE, PCOL[R.p]);
         if (P.kind == K_PLAYER) {
             lv_label_set_text(R.cap, field_name(R.f));
             set_text_color(R.cap, C_MUTED);
@@ -382,12 +443,15 @@ static struct {
     lv_obj_t *half[2];
 } su;
 static struct {
-    lv_obj_t *s, *head, *who, *round, *toast, *toast_l;
+    lv_obj_t *s, *head, *who, *round, *toast, *toast_l, *chg, *chg_l;
     VpRing ring; Side side[2]; Pill pill;
 } bd;
 static struct {
-    lv_obj_t *s, *sub; VpRing ring; Side side[2];
+    lv_obj_t *s, *sub, *ready[2]; VpRing ring; Side side[2];
 } cf;
+static struct {
+    lv_obj_t *s, *batt, *bright[3], *bright_l[3], *swatch[2], *endgame;
+} mn;
 static struct {
     lv_obj_t *s, *title, *time, *score[2], *qr;
     VpRing ring;
@@ -397,7 +461,7 @@ static struct {
 } sv;
 
 static void build_setup() {
-    lv_obj_t *s = su.s = screen();
+    lv_obj_t *s = su.s = screen(true);
     su.half[0] = ring_arc(s, 184, 356, PCOL[0], 8);
     su.half[1] = ring_arc(s, 4, 176, PDIM[1], 8);
     su.batt = text(s, &barlow_16, C_MUTED, "", 0, 34);
@@ -447,6 +511,15 @@ static void build_board() {
     pill_make(s, bd.pill, A_SCORE, "END OF TURN", "SCORE");
     lv_obj_t *u = button(s, 199, 384, 68, 52, 26, C_BTN, C_BTN_DOWN, A_UNDO);
     centred(u, &barlow_16, C_WHITE, "UNDO", 2);
+    bd.chg = lv_obj_create(s);   // charging: bolt + percent right of UNDO
+    lv_obj_remove_style_all(bd.chg);
+    lv_obj_set_size(bd.chg, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(bd.chg, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(bd.chg, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(bd.chg, 4, 0);
+    text(bd.chg, &lv_font_montserrat_14, C_CHARGE, LV_SYMBOL_CHARGE, 0, 0, 0);
+    bd.chg_l = text(bd.chg, &barlow_16, C_CHARGE, "", 0, 0, 0, 1);
+    lv_obj_align_to(bd.chg, u, LV_ALIGN_OUT_RIGHT_MID, 14, 0);
 }
 
 static void update_board() {
@@ -468,7 +541,9 @@ static void update_board() {
     }
     show(bd.toast, has_banner || low);
     show(bd.head, !(has_banner || low));
-    for (int p = 0; p < 2; p++) side_update(bd.side[p], p, true);
+    for (int p = 0; p < 2; p++) side_update(bd.side[p], p, true, p != active);
+    show(bd.chg, charging && battery >= 0);
+    lv_label_set_text_fmt(bd.chg_l, "%d%%", battery);
     lv_label_set_text(bd.pill.small, g.last_turn() ? "END OF GAME" : "END OF TURN");
 }
 
@@ -479,6 +554,11 @@ static void build_confirm() {
     cf.sub = text(s, &barlow_16, C_MUTED, "", 0, 98, 466, 2);
     side_make(s, cf.side[0], 0, 34, A_BACK, A_BACK);
     side_make(s, cf.side[1], 1, 236, A_BACK, A_BACK);
+    for (int p = 0; p < 2; p++) {   // battle ready toggles sit where the CP chips are
+        show(cf.side[p].chip, false);
+        cf.ready[p] = button(s, (p ? 236 : 34) + 23, 252, 150, 50, 25, 0x12151A, C_BTN_DOWN, p ? A_READY2 : A_READY1);
+        centred(cf.ready[p], &barlow_16, C_MUTED, "BATTLE READY", 1);
+    }
     divider(s);
     Pill pill;
     pill_make(s, pill, A_FINISH, "FINAL SCORE", "FINISH");
@@ -488,7 +568,15 @@ static void build_confirm() {
 
 static void update_confirm() {
     vp_ring_update(cf.ring, g.turn(), g.round());
-    for (int p = 0; p < 2; p++) side_update(cf.side[p], p, false);
+    for (int p = 0; p < 2; p++) {
+        side_update(cf.side[p], p, false);
+        bool on = g.ready(p);
+        set_color(cf.ready[p], on ? PCOL[p] : 0x12151A);
+        lv_obj_set_style_border_width(cf.ready[p], on ? 0 : 2, 0);
+        lv_obj_set_style_border_color(cf.ready[p], lv_color_hex(PDIM[p]), 0);
+        set_text_color(lv_obj_get_child(cf.ready[p], 0), on ? 0x000000 : C_MUTED);
+        lv_label_set_text(lv_obj_get_child(cf.ready[p], 0), on ? "BATTLE READY +10" : "BATTLE READY");
+    }
     bool early = !g.last_turn() || g.pending();
     if (early) lv_label_set_text_fmt(cf.sub, "EARLY END · ROUND %d · SCORES AS THEY ARE", g.round());
     else lv_label_set_text(cf.sub, "");
@@ -555,6 +643,48 @@ static void update_saver() {
     lv_obj_set_pos(sv.wrap, CX - 200 + dx, CY - 85 + dy);
 }
 
+// ---- long-press menu: battery, brightness, player colours, end game ---------------------------------------
+static void build_menu() {
+    lv_obj_t *s = mn.s = screen();
+    ring_arc(s, 1, 359, 0x2A2F38, 8);
+    text(s, &barlow_22, C_WHITE, "MENU", 0, 50, 466, 4);
+    mn.batt = text(s, &barlow_16, C_MUTED, "", 0, 82, 466, 1);
+    text(s, &barlow_16, C_MUTED, "BRIGHTNESS", 0, 116, 466, 2);
+    static const char *names[3] = {"LOW", "MID", "HIGH"};
+    for (int i = 0; i < 3; i++) {
+        mn.bright[i] = button(s, 98 + i * 92, 140, 86, 50, 25, C_BTN, C_BTN_DOWN, (Act)(A_BRIGHT + i));
+        mn.bright_l[i] = centred(mn.bright[i], &barlow_16, C_WHITE, names[i], 2);
+    }
+    text(s, &barlow_16, C_MUTED, "COLOURS · TAP TO CHANGE", 0, 206, 466, 2);
+    for (int p = 0; p < 2; p++) {
+        mn.swatch[p] = button(s, p ? 249 : 117, 230, 100, 64, 32, PCOL[p], PCOL[p], p ? A_COLOR2 : A_COLOR1);
+        centred(mn.swatch[p], &barlow_30, 0x000000, p ? "P2" : "P1", 1);
+    }
+    mn.endgame = button(s, 153, 310, 160, 50, 25, C_BTN, C_BTN_DOWN, A_ENDGAME);
+    centred(mn.endgame, &barlow_16, C_RED, "END GAME", 2);
+    lv_obj_t *b = button(s, 163, 374, 140, 52, 26, C_WHITE, C_WHITE_DOWN, A_MENUBACK);
+    centred(b, &barlow_22, 0x000000, "BACK", 2);
+}
+
+static void update_menu() {
+    if (battery < 0) lv_label_set_text(mn.batt, "BATTERY –");
+    else if (charging) lv_label_set_text_fmt(mn.batt, "BATTERY %d%% · CHARGING", battery);
+    else if (est_min < 0) lv_label_set_text_fmt(mn.batt, "BATTERY %d%% · ESTIMATING TIME LEFT", battery);
+    else if (est_min < 60) lv_label_set_text_fmt(mn.batt, "BATTERY %d%% · ~%d MIN LEFT", battery, est_min);
+    else lv_label_set_text_fmt(mn.batt, "BATTERY %d%% · ~%d H %02d MIN LEFT", battery, est_min / 60, est_min % 60);
+    for (int i = 0; i < 3; i++) {
+        bool on = i == settings.brightness;
+        set_color(mn.bright[i], on ? C_WHITE : C_BTN);
+        lv_obj_set_style_bg_color(mn.bright[i], lv_color_hex(on ? C_WHITE_DOWN : C_BTN_DOWN), LV_STATE_PRESSED);
+        set_text_color(mn.bright_l[i], on ? 0x000000 : C_WHITE);
+    }
+    for (int p = 0; p < 2; p++) {
+        uint32_t c = PALETTE[settings.color[p]];
+        set_color(mn.swatch[p], c);
+        lv_obj_set_style_bg_color(mn.swatch[p], lv_color_hex(shade(c, 75)), LV_STATE_PRESSED);
+    }
+    show(mn.endgame, g.started() && !g.over());
+}
 
 // ---- new-round transition -------------------------------------------------------------------------------
 // A white card with "ROUND n" wipes in from the left behind a 30-degree edge, holds, then wipes off to
@@ -571,7 +701,7 @@ static const int SCR = 466;
 static UiPlatform plat = {};
 static uint16_t *buf_card = nullptr, *buf_next = nullptr;
 static uint16_t strip_buf[SCR * WIPE_STRIP];
-static lv_obj_t *card_scr = nullptr, *card_num = nullptr;
+static lv_obj_t *card_scr = nullptr, *card_top = nullptr, *card_num = nullptr;
 static void route();
 
 static float ease_cubic(float t) { return t < 0.5f ? 4 * t * t * t : 1 - 4 * (1 - t) * (1 - t) * (1 - t); }
@@ -579,7 +709,7 @@ static float ease_cubic(float t) { return t < 0.5f ? 4 * t * t * t : 1 - 4 * (1 
 static void build_card() {
     card_scr = screen();
     lv_obj_set_style_bg_color(card_scr, lv_color_hex(C_WHITE), 0);
-    text(card_scr, &barlow_30, 0x000000, "ROUND", 0, 118, 466, 10);
+    card_top = text(card_scr, &barlow_30, 0x000000, "ROUND", 0, 118, 466, 10);
     card_num = text(card_scr, &barlow_150, 0x000000, "", 0, 168);
 }
 
@@ -623,11 +753,17 @@ static int wipe_phase(const uint16_t *src, uint32_t ms) {
     }
 }
 
+// round > 0: "ROUND n" on white. round 0: the end of the game, "WINNER Pn" on the winner's colour.
 static void round_wipe(int round) {
     if (!plat.blit || !plat.clock_ms) { route(); return; }
     if (!buf_card && plat.alloc) buf_card = (uint16_t *)plat.alloc((size_t)SCR * SCR * sizeof(uint16_t));
     if (!buf_next && plat.alloc) buf_next = (uint16_t *)plat.alloc((size_t)SCR * SCR * sizeof(uint16_t));
-    lv_label_set_text_fmt(card_num, "%d", round);
+    int w = g.winner();
+    lv_obj_set_style_bg_color(card_scr, lv_color_hex(round || w < 0 ? C_WHITE : PCOL[w]), 0);
+    lv_label_set_text(card_top, round ? "ROUND" : (w < 0 ? "DRAW" : "WINNER"));
+    if (round) lv_label_set_text_fmt(card_num, "%d", round);
+    else if (w < 0) lv_label_set_text_fmt(card_num, "%d", g.vp(0));
+    else lv_label_set_text_fmt(card_num, "P%d", w + 1);
     if (!buf_card || !buf_next || !snap(card_scr, buf_card)) { route(); return; }
     if (plat.anim_begin) plat.anim_begin();
     uint32_t start = plat.clock_ms();
@@ -652,6 +788,7 @@ static lv_obj_t *screen_of(View v) {
         case View::Confirm: return cf.s;
         case View::Result: return rs.s;
         case View::Screensaver: return sv.s;
+        case View::Menu: return mn.s;
     }
     return bd.s;
 }
@@ -668,11 +805,12 @@ static void refresh() {
         case View::Confirm: update_confirm(); break;
         case View::Result: update_result(); break;
         case View::Screensaver: update_saver(); break;
+        case View::Menu: update_menu(); break;
     }
 }
 
 static void go(View v) {
-    if (v != View::Confirm) confirm_until = 0;
+    if (v != View::Menu) menu_until = 0;
     view = v;
     refresh();
     if (lv_scr_act() != screen_of(v)) lv_scr_load(screen_of(v));
@@ -705,6 +843,54 @@ static void step(int p, Field f, int n) {
     else g.add_secondary(p, n);
 }
 
+static void set_palette() {
+    for (int p = 0; p < 2; p++) {
+        uint32_t c = PALETTE[settings.color[p]];
+        PCOL[p] = c;
+        PDIM[p] = shade(c, 30);
+        PMID[p] = shade(c, 60);
+        PSAVER[p] = shade(c, 55);
+    }
+}
+
+static void apply_settings(const UiSettings &ns) {
+    bool ok = ns.brightness < 3 && ns.color[0] < PALETTE_N && ns.color[1] < PALETTE_N && ns.color[0] != ns.color[1];
+    settings = ok ? ns : UI_SETTINGS_DEFAULT;
+    set_palette();
+    if (settings_fn) settings_fn(settings);
+}
+
+// colours are baked into the screens: build them all again (the menu stays)
+static void build_screens() {
+    lv_obj_t *old[] = {su.s, bd.s, pl.s, st.s, en.s, cf.s, rs.s, sv.s};
+    for (lv_obj_t *o : old)
+        if (o && o != lv_scr_act()) lv_obj_del(o);
+    build_setup();
+    build_board();
+    build_panel(pl, K_PLAYER);
+    build_panel(st, K_START);
+    build_panel(en, K_END);
+    build_confirm();
+    build_result();
+    build_saver();
+}
+
+static void open_menu() {
+    if (view == View::Menu) return;
+    bool playing = g.started() && !g.over() && view != View::Setup;
+    menu_from = playing ? (g.pending() ? View::Start : View::Board) : view;
+    go(View::Menu);
+    menu_until = now + MENU_TIMEOUT_MS;
+}
+
+static void close_menu(View to) {
+    if (menu_dirty) {
+        menu_dirty = false;
+        build_screens();
+    }
+    go(to);
+}
+
 static void act(Act a, lv_event_code_t code) {
     bool tap = code == LV_EVENT_SHORT_CLICKED;
     bool hold = code == LV_EVENT_LONG_PRESSED || code == LV_EVENT_LONG_PRESSED_REPEAT;
@@ -725,12 +911,28 @@ static void act(Act a, lv_event_code_t code) {
         case A_PICK1: case A_PICK2: if (tap) { first_pick = a == A_PICK2; update_setup(); } return;
         case A_START: if (tap) { g.start(first_pick); can_resume = true; route(); } break;
         case A_RESUME: if (tap && can_resume) route(); return;
-        case A_MENU:   // long press on any non-stepper spot: end the game now (asks first)
-            if (code == LV_EVENT_LONG_PRESSED && g.started() && !g.over()) {
-                go(View::Confirm);
-                confirm_until = now + CONFIRM_TIMEOUT_MS;   // untouched: back to the game
-            }
+        case A_MENU:   // long press on any non-stepper spot
+            if (code == LV_EVENT_LONG_PRESSED) open_menu();
             return;
+        case A_MENUBACK: if (tap) close_menu(menu_from); return;
+        case A_ENDGAME: if (tap) close_menu(View::Confirm); return;
+        case A_COLOR1: case A_COLOR2: {
+            if (!tap) return;
+            int p = a == A_COLOR2;
+            UiSettings ns = settings;
+            do ns.color[p] = (uint8_t)((ns.color[p] + 1) % PALETTE_N); while (ns.color[p] == ns.color[1 - p]);
+            apply_settings(ns);
+            menu_dirty = true;
+            menu_until = now + MENU_TIMEOUT_MS;
+            update_menu();
+            return;
+        }
+        case A_READY1: case A_READY2: {
+            if (!tap) return;
+            int p = a == A_READY2;
+            g.set_ready(p, !g.ready(p));
+            break;
+        }
         case A_SCORE: if (tap) go(View::End); return;
         case A_UNDO: {
             if (!tap) return;
@@ -775,10 +977,23 @@ static void act(Act a, lv_event_code_t code) {
             }
             break;
         }
-        case A_FINISH: if (tap) { g.finish(); route(); } break;
+        case A_FINISH:
+            if (!tap) return;
+            g.finish();
+            round_wipe(0);   // winner card, then the result
+            save();
+            return;
         case A_BACK: if (tap) route(); return;
         case A_NEWGAME: if (tap) { can_resume = false; go(View::Setup); } return;
-        default: return;
+        default:
+            if (a >= A_BRIGHT && a < A_BRIGHT + 3 && tap) {
+                UiSettings ns = settings;
+                ns.brightness = (uint8_t)(a - A_BRIGHT);
+                apply_settings(ns);
+                menu_until = now + MENU_TIMEOUT_MS;
+                update_menu();
+            }
+            return;
     }
     refresh();
     save();
@@ -791,21 +1006,17 @@ static void on_event(lv_event_t *e) {
 }
 
 // ---- public -----------------------------------------------------------------------------------------------
-void ui_init(const uint8_t *saved, size_t saved_len, SaveFn fn) {
+void ui_init(const uint8_t *saved, size_t saved_len, SaveFn fn, const UiSettings &st0, SettingsFn sfn) {
     save_fn = fn;
+    apply_settings(st0);   // before settings_fn is set: nothing to store yet
+    settings_fn = sfn;
     lv_indev_t *in = lv_indev_get_next(nullptr);
     if (in) {
         in->driver->long_press_time = 600;
         in->driver->long_press_repeat_time = 450;
     }
-    build_setup();
-    build_board();
-    build_panel(pl, K_PLAYER);
-    build_panel(st, K_START);
-    build_panel(en, K_END);
-    build_confirm();
-    build_result();
-    build_saver();
+    build_screens();
+    build_menu();
     build_card();
     if (g.load(saved, saved_len)) {
         g.dump(last_save);
@@ -823,10 +1034,7 @@ void ui_tick(uint32_t t) {
         play_saved_at = now;
         save();
     }
-    if (view == View::Confirm && confirm_until && (int32_t)(now - confirm_until) >= 0) {
-        confirm_until = 0;
-        route();
-    }
+    if (view == View::Menu && menu_until && (int32_t)(now - menu_until) >= 0) close_menu(menu_from);
     if (banner[0] && now >= banner_until) {
         banner[0] = 0;
         if (view == View::Board) update_board();
@@ -838,11 +1046,23 @@ void ui_tick(uint32_t t) {
     }
 }
 
+// Time left = drain rate since the last full-ish reading (any state: play, saver, sleep).
+// ponytail: linear on a coarse gauge; settles after the first ~2 % drop, restarts after charging.
 void ui_set_battery(int percent, bool chg) {
     if (percent == battery && chg == charging) return;
+    uint32_t t = plat.clock_ms ? plat.clock_ms() : now;
+    if (chg || percent < 0) {
+        est_pct = -1;
+        est_min = -1;
+    } else if (est_pct < 0 || percent > est_pct) {
+        est_pct = percent;
+        est_ms = t;
+    } else if (est_pct - percent >= 2) {
+        est_min = (int)((uint64_t)(t - est_ms) * percent / (est_pct - percent) / 60000);
+    }
     battery = percent;
     charging = chg;
-    if (view == View::Board || view == View::Setup) refresh();
+    if (view == View::Board || view == View::Setup || view == View::Menu) refresh();
 }
 
 void ui_screensaver(bool on) {
@@ -871,4 +1091,10 @@ void ui_debug_banner(const char *t, bool alert) {
 void ui_set_platform(const UiPlatform &p) { plat = p; }
 
 void ui_debug_wipe(int round) { round_wipe(round); }
+
+void ui_debug_settings(const UiSettings &ns) {
+    apply_settings(ns);
+    build_screens();
+    refresh();
+}
 

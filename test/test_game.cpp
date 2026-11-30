@@ -72,10 +72,29 @@ int main() {
     CHECK(!Game().load(erased, sizeof erased));
     CHECK(!Game().load(nullptr, 0));
 
+    // a v0.5 save (AX3: no battle-ready bytes) still loads
+    {
+        uint8_t v3[Game::SAVE_SIZE] = {'A', 'X', '3'};
+        const size_t snap = sizeof(Snapshot) - 2;
+        memcpy(v3 + 3, &g.snapshot(), snap);
+        uint8_t sum = 0;
+        for (size_t i = 0; i < snap + 4; i++) sum += v3[3 + i];
+        v3[3 + snap + 4] = sum;
+        Game r;
+        CHECK(r.load(v3, 3 + snap + 5) && r.snapshot() == g.snapshot() && !r.ready(0));
+    }
+
+    // battle ready: +10 VP, undoable, in the QR
+    g.set_ready(1, true);
+    CHECK(g.ready(1) && g.vp(1) == 10 && g.winner() == 1);
+    g.set_ready(1, true);   // no change: no undo entry
+    CHECK(g.undo(msg, sizeof msg) && strcmp(msg, "UNDONE · P2 READY 10 › 0") == 0 && g.vp(1) == 0);
+    g.set_ready(0, true);
+
     g.finish();
     CHECK(g.over() && g.winner() == 0);
     g.qr_payload(msg, sizeof msg);
-    CHECK(strcmp(msg, "40K;R5;P1=9:5+4;P2=0:0+0;T=0:00") == 0);
+    CHECK(strcmp(msg, "40K;R5;P1=19:5+4+10;P2=0:0+0+0;T=0:00") == 0);
     CHECK(g.undo(msg, sizeof msg) && strcmp(msg, "UNDONE · END") == 0 && !g.over());
 
     // old save format (with phases) is rejected
@@ -120,6 +139,7 @@ int main() {
     // longest QR payload (playtime included) fits a version-4 code (62 bytes at level M)
     g.start(0);
     g.add_primary(0, 250); g.add_secondary(0, 250); g.add_primary(1, 250); g.add_secondary(1, 250);
+    g.set_ready(0, true); g.set_ready(1, true);
     g.qr_payload(msg, sizeof msg);
     g.add_playtime_ms(99u * 3600000u);
     g.qr_payload(msg, sizeof msg);

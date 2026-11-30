@@ -62,6 +62,7 @@ static void dump(const char *name) {
 // platform hooks for the transition: blit into the frame, a fake 25 fps clock that dumps each frame
 static bool anim_dump = false;
 static int anim_frame = 0;
+static const char *anim_prefix = "anim";
 static uint32_t anim_t = 0;
 static void host_blit(int x, int y, int w, int h, const uint16_t *px) {
     for (int r = 0; r < h; r++)
@@ -77,7 +78,7 @@ static void dump(const char *name);
 static uint32_t host_clock() {
     if (anim_dump) {
         char n[32];
-        snprintf(n, sizeof n, "anim_%03d", anim_frame++);
+        snprintf(n, sizeof n, "%s_%03d", anim_prefix, anim_frame++);
         dump(n);
     }
     anim_t += 40;
@@ -105,7 +106,7 @@ int main(int argc, char **argv) {
 
     UiPlatform plat = {host_blit, host_alloc, host_clock, nullptr, nullptr};
     ui_set_platform(plat);
-    ui_init(nullptr, 0, save);
+    ui_init(nullptr, 0, save, UI_SETTINGS_DEFAULT, nullptr);
     ui_set_battery(82, false);
     shot("01_setup");
 
@@ -199,9 +200,19 @@ int main(int argc, char **argv) {
     shot("13_end_of_game_primary");                    // last turn: primary at the end
     ui_debug_show(View::Confirm);
     shot("14_confirm");
+    g.set_ready(0, true);
+    ui_debug_show(View::Confirm);
+    shot("14b_confirm_battle_ready");
 
     g.add_playtime_ms(2 * 3600000u + 47 * 60000u);
     g.finish();
+    {   // end-of-game transition: winner card, then the result
+        anim_dump = true;
+        anim_prefix = "finish";
+        anim_frame = 0;
+        ui_debug_wipe(0);
+        anim_dump = false;
+    }
     ui_debug_show(View::Result);
     shot("15_result");
 
@@ -212,6 +223,19 @@ int main(int argc, char **argv) {
     g.start_turn();
     ui_debug_show(View::Board);
     shot("16_board_wide_numbers");
+    ui_set_battery(64, true);
+    ui_debug_show(View::Board);
+    shot("17_board_charging");
+    ui_debug_show(View::Menu);
+    shot("18_menu_charging");
+    ui_set_battery(64, false);
+    ui_debug_show(View::Menu);
+    shot("18b_menu");
+    ui_debug_settings({1, {3, 4}});   // mid brightness, green vs purple
+    ui_debug_show(View::Board);
+    shot("19_board_colours");
+    ui_debug_show(View::Menu);
+    shot("19b_menu_colours");
     printf("saves=%zu\n", saves);
     return 0;
 }

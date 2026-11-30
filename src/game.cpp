@@ -3,7 +3,9 @@
 #include <stdio.h>
 #include <string.h>
 
-static const uint8_t MAGIC[3] = {'A', 'X', '3'};  // older formats (AX1, AX2) are not loaded
+static const uint8_t MAGIC[3] = {'A', 'X', '4'};
+// AX3 (v0.5) is AX4 without the battle-ready bytes at the end of the snapshot; still loaded. AX1/AX2 are not.
+static const size_t AX3_SNAPSHOT = sizeof(Snapshot) - 2;
 
 bool Snapshot::operator==(const Snapshot &o) const { return memcmp(this, &o, sizeof(Snapshot)) == 0; }
 
@@ -43,6 +45,13 @@ void Game::add_cp(int p, int n) { add(s_.cp, p, n); }
 void Game::add_primary(int p, int n) { add(s_.prim, p, n); }
 void Game::add_secondary(int p, int n) { add(s_.sec, p, n); }
 
+void Game::set_ready(int p, bool on) {
+    uint8_t v = on ? rules::BATTLE_READY_VP : 0;
+    if (s_.ready[p] == v) return;
+    push();
+    s_.ready[p] = v;
+}
+
 void Game::start_turn() {
     push();
     s_.pending = 0;
@@ -74,9 +83,10 @@ bool Game::undo(char *msg, size_t len) {
     s_ = undo_[--undo_n_];
     const Snapshot &before = s_;
     struct Field { const uint8_t *b, *a; const char *name; };
-    const Field fields[3] = {{before.cp, after.cp, "CP"}, {before.prim, after.prim, "PRI"}, {before.sec, after.sec, "SEC"}};
+    const Field fields[4] = {{before.cp, after.cp, "CP"}, {before.prim, after.prim, "PRI"},
+                             {before.sec, after.sec, "SEC"}, {before.ready, after.ready, "READY"}};
     int changed = 0, cf = 0, cp = 0;
-    for (int f = 0; f < 3; f++)
+    for (int f = 0; f < 4; f++)
         for (int p = 0; p < 2; p++)
             if (fields[f].b[p] != fields[f].a[p]) { changed++; cf = f; cp = p; }
     if (changed == 1)
@@ -109,8 +119,8 @@ void Game::playtime_text(char *out, size_t len) const {
 void Game::qr_payload(char *out, size_t len) const {
     char t[16];
     playtime_text(t, sizeof t);
-    snprintf(out, len, "40K;R%d;P1=%d:%d+%d;P2=%d:%d+%d;T=%s", s_.round, vp(0), s_.prim[0], s_.sec[0], vp(1),
-             s_.prim[1], s_.sec[1], t);
+    snprintf(out, len, "40K;R%d;P1=%d:%d+%d+%d;P2=%d:%d+%d+%d;T=%s", s_.round, vp(0), s_.prim[0], s_.sec[0],
+             s_.ready[0], vp(1), s_.prim[1], s_.sec[1], s_.ready[1], t);
 }
 
 void Game::dump(uint8_t *out) const {
@@ -124,16 +134,20 @@ void Game::dump(uint8_t *out) const {
 }
 
 bool Game::load(const uint8_t *d, size_t len) {
-    if (!d || len < SAVE_SIZE || memcmp(d, MAGIC, 3) != 0) return false;
-    const size_t body = sizeof(Snapshot) + 4;
+    if (!d || len < 3 || d[0] != 'A' || d[1] != 'X' || (d[2] != '3' && d[2] != '4')) return false;
+    const size_t snap = d[2] == '4' ? sizeof(Snapshot) : AX3_SNAPSHOT, body = snap + 4;
+    if (len < 3 + body + 1) return false;
     uint8_t sum = 0;
     for (size_t i = 0; i < body; i++) sum += d[3 + i];
     if (sum != d[3 + body]) return false;
     Snapshot s;
-    memcpy(&s, d + 3, sizeof(Snapshot));
+    memset(&s, 0, sizeof s);
+    memcpy(&s, d + 3, snap);
     if (s.round < 1 || s.round > rules::ROUNDS || s.turn > 1 || s.first > 1 || s.pending > 1 || s.over > 1) return false;
+    for (int p = 0; p < 2; p++)
+        if (s.ready[p] && s.ready[p] != rules::BATTLE_READY_VP) return false;
     s_ = s;
-    const uint8_t *t = d + 3 + sizeof(Snapshot);
+    const uint8_t *t = d + 3 + snap;
     play_ms_ = (uint32_t)t[0] | ((uint32_t)t[1] << 8) | ((uint32_t)t[2] << 16) | ((uint32_t)t[3] << 24);
     undo_n_ = 0;
     started_ = true;
