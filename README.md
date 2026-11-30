@@ -56,6 +56,8 @@ tools/package.sh                     # installer site into site/ (open site/inde
   **UNDO** reverts the last change (30 deep).
 - A new round plays a ~1 s transition: a white card with "ROUND n" wipes in from the left behind a
   30° edge (eased), holds, then wipes off to the right revealing the start-of-turn screen.
+  It bypasses LVGL for speed (pre-rendered into PSRAM, only the swept strip is sent each frame,
+  CPU at 240 MHz for that second). The serial log prints `[wipe] N frames in M ms (F fps)`.
 - **End early** (concession): long-press anywhere that isn't a ± button. "END GAME?" asks first;
   FINISH goes to the result with the scores as they are, BACK returns; untouched for 10 s it returns
   by itself. A new game starts from the result.

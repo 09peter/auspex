@@ -595,87 +595,87 @@ static void update_saver() {
 // ---- new-round transition -------------------------------------------------------------------------------
 // A white card with "ROUND n" wipes in from the left behind a 30-degree edge, holds, then wipes off to
 // the right revealing the new screen. Each wipe eases in and out (cubic). Matches the approved GIF.
+//
+// Speed: redrawing the whole screen through LVGL every frame manages only a few frames per second, so
+// the transition bypasses LVGL. The card and the new screen are rendered once into PSRAM (snapshots),
+// then each frame only the strip the edge swept over since the last frame is copied straight to the
+// panel. Wiping in needs no copy of the old screen: the panel still shows it.
 static const uint32_t WIPE_IN_MS = 360, WIPE_HOLD_MS = 320, WIPE_OUT_MS = 360;
 static const float WIPE_SLANT = 0.5774f;     // tan(30 deg)
+static const int WIPE_STRIP = 4;             // rows per transfer: edge steps <= 4 * tan(30) ~ 2 px
+static const int SCR = 466;
+static UiPlatform plat = {};
+static uint16_t *buf_card = nullptr, *buf_next = nullptr;
+static uint16_t strip_buf[SCR * WIPE_STRIP];
+static lv_obj_t *card_scr = nullptr, *card_num = nullptr;
 static void route();
-static struct {
-    lv_obj_t *layer;
-    int16_t mask_id;
-    lv_draw_mask_line_param_t mask;
-    float edge;          // x of the edge at the top of the screen
-    bool out;            // false: wiping in (keep left of edge), true: wiping out (keep right of edge)
-    bool full;           // card fully shown: no mask
-    bool routed;
-} wipe = {nullptr, -1, {}, 0, false, false, false};
 
 static float ease_cubic(float t) { return t < 0.5f ? 4 * t * t * t : 1 - 4 * (1 - t) * (1 - t) * (1 - t); }
 
-static void wipe_mask(lv_event_t *e) {
-    lv_event_code_t c = lv_event_get_code(e);
-    if (c == LV_EVENT_DRAW_MAIN_BEGIN && !wipe.full) {
-        int x0 = (int)wipe.edge, x1 = (int)(wipe.edge - 466 * WIPE_SLANT);
-        lv_draw_mask_line_points_init(&wipe.mask, x0, 0, x1, 466,
-                                      wipe.out ? LV_DRAW_MASK_LINE_SIDE_RIGHT : LV_DRAW_MASK_LINE_SIDE_LEFT);
-        wipe.mask_id = lv_draw_mask_add(&wipe.mask, nullptr);
-    } else if (c == LV_EVENT_DRAW_POST_END && wipe.mask_id >= 0) {
-        lv_draw_mask_free_param(&wipe.mask);
-        lv_draw_mask_remove_id(wipe.mask_id);
-        wipe.mask_id = -1;
+static void build_card() {
+    card_scr = screen();
+    lv_obj_set_style_bg_color(card_scr, lv_color_hex(C_WHITE), 0);
+    lv_obj_t *w = text(card_scr, &barlow_30, 0x000000, "ROUND", 0, 118);
+    lv_obj_set_style_text_letter_space(w, 10, 0);
+    card_num = text(card_scr, &barlow_150, 0x000000, "", 0, 168);
+}
+
+static bool snap(lv_obj_t *obj, uint16_t *dst) {
+    lv_img_dsc_t dsc;
+    uint32_t need = lv_snapshot_buf_size_needed(obj, LV_IMG_CF_TRUE_COLOR);
+    if (need > (uint32_t)SCR * SCR * sizeof(uint16_t)) return false;
+    return lv_snapshot_take_to_buf(obj, LV_IMG_CF_TRUE_COLOR, &dsc, dst, need) == LV_RES_OK;
+}
+
+// copy what the edge passed over (top x went from e0 to e1) from src to the panel, in thin strips
+static void sweep(const uint16_t *src, float e0, float e1) {
+    if (e1 <= e0) return;
+    for (int y0 = 0; y0 < SCR; y0 += WIPE_STRIP) {
+        int y1 = y0 + WIPE_STRIP > SCR ? SCR : y0 + WIPE_STRIP;
+        int xa = (int)floorf(e0 - (y1 - 1) * WIPE_SLANT), xb = (int)ceilf(e1 - y0 * WIPE_SLANT);
+        if (xb < 0 || xa > SCR - 1) continue;
+        if (xa < 0) xa = 0;
+        if (xb > SCR - 1) xb = SCR - 1;
+        xa &= ~1;      // the CO5300 wants even start, odd end
+        xb |= 1;
+        int w = xb - xa + 1, h = y1 - y0;
+        for (int r = 0; r < h; r++) memcpy(strip_buf + r * w, src + (y0 + r) * SCR + xa, w * sizeof(uint16_t));
+        plat.blit(xa, y0, w, h, strip_buf);
     }
 }
 
-static void wipe_step(void *, int32_t t) {
-    const float span = 466 + 466 * WIPE_SLANT;
-    if ((uint32_t)t < WIPE_IN_MS) {
-        wipe.out = false;
-        wipe.full = false;
-        wipe.edge = ease_cubic((float)t / WIPE_IN_MS) * span;
-    } else if ((uint32_t)t < WIPE_IN_MS + WIPE_HOLD_MS) {
-        wipe.full = true;
-        if (!wipe.routed) {   // swap the screen underneath while the card covers everything
-            wipe.routed = true;
-            route();
-        }
-    } else {
-        wipe.out = true;
-        wipe.full = false;
-        wipe.edge = ease_cubic((float)(t - WIPE_IN_MS - WIPE_HOLD_MS) / WIPE_OUT_MS) * span;
+static int wipe_phase(const uint16_t *src, uint32_t ms) {
+    const float span = SCR + SCR * WIPE_SLANT;
+    uint32_t t0 = plat.clock_ms();
+    float e = 0;
+    int frames = 0;
+    for (;;) {
+        uint32_t t = plat.clock_ms() - t0;
+        float f = t >= ms ? 1.0f : (float)t / ms;
+        float ne = ease_cubic(f) * span;
+        sweep(src, e, ne);
+        e = ne;
+        frames++;
+        if (f >= 1.0f) return frames;
     }
-    lv_obj_invalidate(wipe.layer);
-}
-
-static void wipe_done(lv_anim_t *) {
-    if (!wipe.routed) route();
-    if (wipe.layer) lv_obj_del(wipe.layer);
-    wipe.layer = nullptr;
 }
 
 static void round_wipe(int round) {
-    if (wipe.layer) {
-        lv_anim_del(wipe.layer, nullptr);
-        wipe_done(nullptr);
-    }
-    wipe.routed = false;
-    wipe.full = false;
-    wipe.out = false;
-    wipe.edge = 0;
-    wipe.layer = box(lv_layer_top(), 0, 0, 466, 466, 0, C_WHITE);
-    lv_obj_add_flag(wipe.layer, LV_OBJ_FLAG_CLICKABLE);   // swallow taps while it plays
-    lv_obj_add_event_cb(wipe.layer, wipe_mask, LV_EVENT_ALL, nullptr);
-    lv_obj_t *w = text(wipe.layer, &barlow_30, 0x000000, "ROUND", 0, 118);
-    lv_obj_set_style_text_letter_space(w, 10, 0);
-    lv_obj_t *n = text(wipe.layer, &barlow_150, 0x000000, "", 0, 168);
-    lv_label_set_text_fmt(n, "%d", round);
-    lv_anim_t a;
-    lv_anim_init(&a);
-    lv_anim_set_var(&a, wipe.layer);
-    lv_anim_set_exec_cb(&a, wipe_step);
-    lv_anim_set_values(&a, 0, WIPE_IN_MS + WIPE_HOLD_MS + WIPE_OUT_MS);
-    lv_anim_set_time(&a, WIPE_IN_MS + WIPE_HOLD_MS + WIPE_OUT_MS);
-    lv_anim_set_path_cb(&a, lv_anim_path_linear);
-    lv_anim_set_ready_cb(&a, wipe_done);
-    wipe_step(nullptr, 0);
-    lv_anim_start(&a);
+    if (!plat.blit || !plat.clock_ms) { route(); return; }
+    if (!buf_card && plat.alloc) buf_card = (uint16_t *)plat.alloc((size_t)SCR * SCR * sizeof(uint16_t));
+    if (!buf_next && plat.alloc) buf_next = (uint16_t *)plat.alloc((size_t)SCR * SCR * sizeof(uint16_t));
+    lv_label_set_text_fmt(card_num, "%d", round);
+    if (!buf_card || !buf_next || !snap(card_scr, buf_card)) { route(); return; }
+    if (plat.anim_begin) plat.anim_begin();
+    uint32_t start = plat.clock_ms();
+    int frames = wipe_phase(buf_card, WIPE_IN_MS);
+    uint32_t hold = plat.clock_ms();
+    route();                                   // the card covers the panel while the new screen renders
+    bool have_next = snap(lv_scr_act(), buf_next);
+    while (plat.clock_ms() - hold < WIPE_HOLD_MS) {}
+    if (have_next) frames += wipe_phase(buf_next, WIPE_OUT_MS);
+    lv_obj_invalidate(lv_scr_act());           // LVGL redraws the same picture; keeps its state in sync
+    if (plat.anim_end) plat.anim_end(frames, plat.clock_ms() - start);
 }
 
 // ---- controller ---------------------------------------------------------------------------------------
@@ -843,6 +843,7 @@ void ui_init(const uint8_t *saved, size_t saved_len, SaveFn fn) {
     build_confirm();
     build_result();
     build_saver();
+    build_card();
     if (g.load(saved, saved_len)) {
         g.dump(last_save);
         can_resume = !g.over();
@@ -906,17 +907,9 @@ void ui_debug_banner(const char *t, bool alert) {
     refresh();
 }
 
-void ui_debug_wipe(int round, uint32_t at_ms) {
-    round_wipe(round);
-#if !LV_TICK_CUSTOM   // host renderer drives the clock itself
-    for (uint32_t t = 0; t < at_ms; t += 10) {
-        lv_tick_inc(10);
-        lv_timer_handler();
-    }
-#else
-    (void)at_ms;
-#endif
-}
+void ui_set_platform(const UiPlatform &p) { plat = p; }
+
+void ui_debug_wipe(int round) { round_wipe(round); }
 
 void ui_debug_drift(int, int) {
     drift_i = 1;

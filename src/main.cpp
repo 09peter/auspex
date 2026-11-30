@@ -26,6 +26,7 @@ static const uint8_t BRIGHT_ACTIVE = 220;                  // CO5300 brightness 
 static const uint8_t BRIGHT_SAVER = 110;
 static const uint32_t CPU_ACTIVE_MHZ = 160;
 static const uint32_t CPU_IDLE_MHZ = 80;
+static const uint32_t CPU_ANIM_MHZ = 240;                  // only while the new-round transition plays
 static const uint32_t SAVER_SLEEP_MS = 1000;               // light-sleep slice while the screensaver shows
 static const uint32_t OFF_SLEEP_MS = 2000;                 // light-sleep slice while the panel is off
 
@@ -157,6 +158,18 @@ static void power_off() {
     if (pmu_ok) pmu.shutdown();
 }
 
+// ---- new-round transition hooks --------------------------------------------------------------------
+static void anim_blit(int x, int y, int w, int h, const uint16_t *px) {
+    gfx->draw16bitRGBBitmap(x, y, (uint16_t *)px, w, h);
+}
+static void *anim_alloc(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); }
+static uint32_t anim_clock() { return millis(); }
+static void anim_begin() { setCpuFrequencyMhz(CPU_ANIM_MHZ); }
+static void anim_end(int frames, uint32_t ms) {
+    setCpuFrequencyMhz(CPU_ACTIVE_MHZ);
+    Serial.printf("[wipe] %d frames in %u ms (%.0f fps)\n", frames, (unsigned)ms, ms ? frames * 1000.0f / ms : 0.0f);
+}
+
 // ---- save ------------------------------------------------------------------------------------
 static void save(const uint8_t *data, size_t len) { prefs.putBytes("game", data, len); }
 
@@ -211,6 +224,8 @@ void setup() {
     prefs.begin("auspex", false);
     uint8_t saved[Game::SAVE_SIZE] = {0};
     size_t n = prefs.getBytes("game", saved, sizeof saved);
+    UiPlatform plat = {anim_blit, anim_alloc, anim_clock, anim_begin, anim_end};
+    ui_set_platform(plat);
     ui_init(n ? saved : nullptr, n, save);
     Serial.println("[auspex] v" AUSPEX_VERSION " ready");
 }

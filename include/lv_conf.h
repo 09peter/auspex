@@ -37,6 +37,7 @@
 #define LV_USE_LABEL 1
 #define LV_USE_FLEX 1
 #define LV_USE_QRCODE 1
+#define LV_USE_SNAPSHOT 1
 
 #define LV_USE_THEME_DEFAULT 1
 #define LV_THEME_DEFAULT_DARK 1

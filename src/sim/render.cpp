@@ -3,6 +3,7 @@
 #ifndef ARDUINO
 #include <lvgl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -24,6 +25,8 @@ static void flush_cb(lv_disp_drv_t *drv, const lv_area_t *a, lv_color_t *px) {
     lv_disp_flush_ready(drv);
 }
 
+static void dump(const char *name);
+
 static void settle(int ms = 200) {
     for (int i = 0; i < ms / 10; i++) {
         lv_tick_inc(10);
@@ -43,6 +46,10 @@ static void shot_now(const char *name) {
     lv_obj_invalidate(lv_scr_act());
     lv_obj_invalidate(lv_layer_top());
     lv_refr_now(nullptr);
+    dump(name);
+}
+
+static void dump(const char *name) {
     char path[512];
     snprintf(path, sizeof path, "%s/%s.ppm", outdir, name);
     FILE *f = fopen(path, "wb");
@@ -51,6 +58,32 @@ static void shot_now(const char *name) {
     fclose(f);
     printf("wrote %s\n", path);
 }
+
+// platform hooks for the transition: blit into the frame, a fake 25 fps clock that dumps each frame
+static bool anim_dump = false;
+static int anim_frame = 0;
+static uint32_t anim_t = 0;
+static void host_blit(int x, int y, int w, int h, const uint16_t *px) {
+    for (int r = 0; r < h; r++)
+        for (int c = 0; c < w; c++) {
+            uint16_t v = px[r * w + c];
+            uint8_t *o = rgb + ((y + r) * W + (x + c)) * 3;
+            o[0] = (uint8_t)(((v >> 11) & 0x1F) * 255 / 31);
+            o[1] = (uint8_t)(((v >> 5) & 0x3F) * 255 / 63);
+            o[2] = (uint8_t)((v & 0x1F) * 255 / 31);
+        }
+}
+static void dump(const char *name);
+static uint32_t host_clock() {
+    if (anim_dump) {
+        char n[32];
+        snprintf(n, sizeof n, "anim_%03d", anim_frame++);
+        dump(n);
+    }
+    anim_t += 40;
+    return anim_t;
+}
+static void *host_alloc(size_t n) { return malloc(n); }
 
 static size_t saves = 0;
 static void save(const uint8_t *, size_t) { saves++; }
@@ -70,6 +103,8 @@ int main(int argc, char **argv) {
     dd.draw_buf = &db;
     lv_disp_drv_register(&dd);
 
+    UiPlatform plat = {host_blit, host_alloc, host_clock, nullptr, nullptr};
+    ui_set_platform(plat);
     ui_init(nullptr, 0, save);
     ui_set_battery(82, false);
     shot("01_setup");
@@ -136,20 +171,16 @@ int main(int argc, char **argv) {
         g = keep;
     }
 
-    {   // new-round transition frames: before = P2's end of turn in round 2
+    {   // new-round transition, frame by frame at 25 fps, through the same code path as the board
         Game keep = g;
         g.add_secondary(1, 4);
-        Game before = g;
-        const uint32_t at[] = {120, 220, 300, 500, 760, 860, 960, 1100};
-        for (uint32_t ms : at) {
-            g = before;
-            ui_debug_show(View::End);
-            g.end_turn();
-            ui_debug_wipe(3, ms);
-            char name[32];
-            snprintf(name, sizeof name, "11w_wipe_%04ums", (unsigned)ms);
-            shot_now(name);
-        }
+        ui_debug_show(View::End);
+        settle();
+        g.end_turn();
+        anim_dump = true;
+        ui_debug_wipe(3);
+        anim_dump = false;
+        printf("transition: %d frames dumped\n", anim_frame);
         g = keep;
     }
     ui_debug_show(View::Confirm);
