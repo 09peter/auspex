@@ -1,0 +1,94 @@
+// Host test for the game logic. Run: make -C test
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "../src/game.h"
+
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); return 1; } } while (0)
+
+static int walk_to_end(Game &g, int turns[][2], int *n) {
+    *n = 0;
+    for (;;) {
+        if (g.pending()) {
+            turns[*n][0] = g.round();
+            turns[*n][1] = g.turn();
+            (*n)++;
+            g.command_gain(1, 1);
+        }
+        if (!g.next_phase()) return 0;
+    }
+}
+
+int main() {
+    char msg[64];
+    Game g;
+    CHECK(!g.started());
+    g.start(0);
+    CHECK(g.started() && g.pending() && g.round() == 1 && g.turn() == 0);
+
+    g.command_gain(2, 1);
+    CHECK(g.cp(0) == 2 && g.cp(1) == 1 && !g.pending());
+    g.add_cp(0, -1);
+    g.add_cp(0, -5);  // clamps at 0
+    CHECK(g.cp(0) == 0);
+    CHECK(g.undo(msg, sizeof msg) && strcmp(msg, "UNDONE · P1 CP 0 › 1") == 0);
+    CHECK(g.cp(0) == 1);
+    g.add_cp(1, -9);
+    size_t depth = g.undo_depth();
+    g.add_cp(1, -1);  // already 0: no change, no undo entry
+    CHECK(g.undo_depth() == depth);
+    CHECK(g.undo(msg, sizeof msg) && strcmp(msg, "UNDONE · P2 CP 0 › 1") == 0);
+
+    // full game: 5 rounds x 2 turns x 5 phases
+    g.start(0);
+    g.add_primary(0, 5);
+    g.add_secondary(0, 4);
+    CHECK(g.vp(0) == 9);
+    int turns[32][2], n;
+    walk_to_end(g, turns, &n);
+    CHECK(n == 10);
+    for (int i = 0; i < 10; i++) CHECK(turns[i][0] == i / 2 + 1 && turns[i][1] == i % 2);
+    CHECK(g.round() == 5 && g.turn() == 1 && g.phase() == 4);
+    CHECK(g.cp(0) == 10 && g.cp(1) == 10);
+    Snapshot before = g.snapshot();
+    CHECK(!g.next_phase() && g.snapshot() == before);
+
+    // save / load round trip; corruption and erased flash rejected
+    uint8_t d[Game::SAVE_SIZE];
+    g.dump(d);
+    Game h;
+    CHECK(h.load(d, sizeof d) && h.snapshot() == g.snapshot() && h.started());
+    d[5] ^= 1;
+    CHECK(!Game().load(d, sizeof d));
+    uint8_t erased[Game::SAVE_SIZE];
+    memset(erased, 0xFF, sizeof erased);
+    CHECK(!Game().load(erased, sizeof erased));
+    CHECK(!Game().load(nullptr, 0));
+
+    g.finish();
+    CHECK(g.over() && g.winner() == 0);
+    g.qr_payload(msg, sizeof msg);
+    CHECK(strcmp(msg, "40K;R5;P1=9:5+4;P2=0:0+0") == 0);
+    CHECK(g.undo(msg, sizeof msg) && strcmp(msg, "UNDONE · END") == 0 && !g.over());
+
+    // second player first
+    g.start(1);
+    g.command_gain(0, 0);
+    for (int i = 0; i < 5; i++) g.next_phase();
+    CHECK(g.turn() == 0 && g.round() == 1 && g.pending());
+    CHECK(g.undo(msg, sizeof msg) && strcmp(msg, "UNDONE · TURN") == 0 && g.turn() == 1 && g.phase() == 4);
+
+    // undo depth bounded, oldest entries dropped
+    for (int i = 0; i < Game::UNDO_DEPTH + 10; i++) g.add_cp(0, 1);
+    CHECK(g.undo_depth() == (size_t)Game::UNDO_DEPTH);
+
+    // longest QR payload still fits a version-3 code (42 bytes at level M)
+    g.start(0);
+    g.add_primary(0, 250); g.add_secondary(0, 250); g.add_primary(1, 250); g.add_secondary(1, 250);
+    g.qr_payload(msg, sizeof msg);
+    CHECK(strlen(msg) <= 42);
+
+    printf("game tests OK\n");
+    return 0;
+}

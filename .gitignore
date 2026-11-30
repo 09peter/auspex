@@ -1,0 +1,6 @@
+.pio/
+.vscode/
+site/
+shots/
+test/test_game
+*.ppm

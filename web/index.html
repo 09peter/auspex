@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auspex · install firmware</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+<style>
+  :root { --bg:#000; --panel:#12151A; --line:#1E232B; --text:#F2F4F7; --muted:#9AA3AF; --p1:#4DA3FF; --p2:#FF9A3D; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.55 Inter, system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 80px; }
+  h1, h2, .cond { font-family: "Barlow Condensed", sans-serif; letter-spacing: .06em; }
+  h1 { font-size: 64px; line-height: 1; margin: 0 0 8px; letter-spacing: .14em; }
+  h2 { font-size: 24px; margin: 48px 0 12px; }
+  .lead { color: var(--muted); font-size: 18px; margin: 0 0 32px; }
+  .ring { width: 14px; height: 14px; border-radius: 50%; display: inline-block; vertical-align: middle; }
+  .install { background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 28px; }
+  .install p { margin: 0 0 16px; color: var(--muted); }
+  esp-web-install-button button[slot="activate"] {
+    font: 700 24px "Barlow Condensed", sans-serif; letter-spacing: .08em;
+    background: var(--text); color: #000; border: 0; border-radius: 30px; padding: 14px 36px; cursor: pointer;
+  }
+  esp-web-install-button button[slot="activate"]:hover { background: #fff; }
+  esp-web-install-button button[slot="activate"]:focus-visible { outline: 3px solid var(--p1); outline-offset: 3px; }
+  .warn { color: var(--p2); }
+  ol { padding-left: 20px; } li { margin: 6px 0; }
+  .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; margin-top: 16px; }
+  .shots img { width: 100%; border-radius: 50%; display: block; }
+  .shots figure { margin: 0; } .shots figcaption { font-size: 13px; color: var(--muted); text-align: center; margin-top: 6px; }
+  code { background: var(--panel); padding: 2px 6px; border-radius: 6px; }
+  a { color: var(--p1); }
+  footer { margin-top: 56px; color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>AUSPEX</h1>
+  <p class="lead">A round score puck for Warhammer 40,000: rounds, phases, CP and VP for two players, with the final result as a QR code. Firmware v__VERSION__.</p>
+
+  <section class="install" aria-labelledby="install-h">
+    <h2 id="install-h" style="margin-top:0">Install from your browser</h2>
+    <p>Board: <strong>Waveshare ESP32-S3-Touch-AMOLED-1.75</strong>. Plug it in with a USB-C <em>data</em> cable, press Install and pick the port named <span class="cond">USB JTAG/serial</span>.</p>
+    <esp-web-install-button manifest="manifest.json">
+      <button slot="activate">INSTALL AUSPEX</button>
+      <span slot="unsupported"><p class="warn">This browser can't talk to USB devices. Use Chrome or Edge on a computer.</p></span>
+      <span slot="not-allowed"><p class="warn">Flashing needs a secure page (https).</p></span>
+    </esp-web-install-button>
+  </section>
+
+  <h2>Good to know</h2>
+  <ol>
+    <li><strong>Updating keeps your game.</strong> A normal install leaves the saved game alone. Only <em>Erase device</em> wipes it, which the installer offers on a first install.</li>
+    <li><strong>No port shows up?</strong> Hold <span class="cond">BOOT</span> while you plug in the cable, then try again. Some cables only charge.</li>
+    <li><strong>Close other serial tools first</strong> (Arduino IDE, PlatformIO monitor): only one program can use the port.</li>
+    <li>For flashing by hand: <a href="firmware/auspex-full.bin">auspex-full.bin</a> goes at offset <code>0x0</code> (this wipes the saved game).</li>
+  </ol>
+
+  <h2>Using it</h2>
+  <ol>
+    <li><strong>Boot:</strong> tap who goes first, then START. A game in progress resumes by itself.</li>
+    <li><strong>Command phase:</strong> set each player's CP gain with + / −, then CONFIRM (or SKIP).</li>
+    <li><strong>Scoreboard:</strong> the ring half of the player whose turn it is lights up. Tap a player's side to edit their CP and VP; on VP, hold + / − for steps of 5.</li>
+    <li><strong>NEXT</strong> moves to the phase it names. <strong>UNDO</strong> reverts the last change (30 steps).</li>
+    <li>Hold the phase name to get back to the new-game screen.</li>
+    <li><strong>Power:</strong> 30 s untouched shows a dim glance screen, 3 min turns the screen off (tap to wake), 60 min switches it off completely (press PWR to turn on; the game is kept). Short PWR press: screen off. Hold PWR 4 s: hard off.</li>
+  </ol>
+
+  <h2>Screens</h2>
+  <div class="shots">
+    <figure><img src="img/02_board_p1.png" alt="Scoreboard during P1's movement phase: 24 to 18"><figcaption>Scoreboard</figcaption></figure>
+    <figure><img src="img/03_player_p1.png" alt="P1's edit panel with CP, primary and secondary steppers"><figcaption>Player panel</figcaption></figure>
+    <figure><img src="img/04_command.png" alt="Command phase CP gain for both players"><figcaption>Command phase</figcaption></figure>
+    <figure><img src="img/10_result.png" alt="Result screen: P1 wins 78 to 64, with a QR code"><figcaption>Result + QR</figcaption></figure>
+  </div>
+
+  <footer>Flashing by <a href="https://esphome.github.io/esp-web-tools/">ESP Web Tools</a>. Font: Barlow Condensed (SIL OFL).</footer>
+</main>
+</body>
+</html>

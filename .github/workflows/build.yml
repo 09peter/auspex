@@ -1,0 +1,87 @@
+name: Build firmware and publish installer
+
+# Every push to main: run the tests, build the firmware, publish the web installer to GitHub Pages.
+# A tag like v0.1.0 also creates a GitHub Release with the full image attached.
+#
+# One-time repo setup: Settings -> Pages -> Build and deployment -> Source = "GitHub Actions".
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # create releases on tags
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO + esptool
+        run: pip install platformio esptool
+
+      - name: Game logic tests
+        run: make -C test
+
+      - name: Render screens (host build of the UI)
+        run: |
+          pio run -e render
+          .pio/build/render/program shots
+
+      - name: Build firmware
+        run: pio run -e amoled175
+
+      - name: Package installer site
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF" != refs/tags/* ]]; then VER="$(grep -oE 'AUSPEX_VERSION "[^"]+"' src/version.h | cut -d'"' -f2)-${GITHUB_SHA::7}"; fi
+          tools/package.sh "$VER"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auspex-firmware
+          path: site/firmware/*.bin
+
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request'
+        with:
+          path: site
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: site/firmware/auspex-full.bin
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
