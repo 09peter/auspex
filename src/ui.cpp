@@ -1,4 +1,4 @@
-// Auspex UI: round 466x466 layout ("fresh take": read-only scoreboard + per-player edit panel).
+// Auspex UI: round 466x466 layout. Scoreboard + start-of-turn (CP, primary) + end-of-turn (secondaries).
 // All coordinates are panel pixels; the circle is centred at (233, 233).
 #include "ui.h"
 
@@ -41,10 +41,9 @@ static const int CX = 233, CY = 233;
 // ---- actions -------------------------------------------------------------------
 enum Act : intptr_t {
     A_PICK1, A_PICK2, A_START, A_RESUME,
-    A_NEXT, A_UNDO, A_OPEN1, A_OPEN2, A_SETUP,
-    A_CP_M, A_CP_P, A_PRI_M, A_PRI_P, A_SEC_M, A_SEC_P, A_DONE,
-    A_G1_P, A_G1_M, A_G2_P, A_G2_M, A_SKIP, A_CONFIRM,
-    A_FINISH, A_BACK, A_NEWGAME, A_ENDTURN,
+    A_SCORE, A_UNDO, A_OPEN1, A_OPEN2, A_SPEND1, A_SPEND2, A_SETUP,
+    A_DONE, A_CONFIRM, A_ENDTURN, A_FINISH, A_BACK, A_NEWGAME,
+    A_ROW = 100,   // stepper buttons: A_ROW + row * 2 + (plus ? 1 : 0); the row's player/field depend on the screen
 };
 
 // ---- state --------------------------------------------------------------------------
@@ -54,7 +53,6 @@ static uint8_t last_save[Game::SAVE_SIZE];
 static View view = View::Setup;
 static View before_saver = View::Setup;
 static int first_pick = 0;
-static int gain[2] = {rules::CP_GAIN, rules::CP_GAIN};
 static int edit_p = 0;
 static bool can_resume = false;
 static char banner[48] = "";
@@ -202,47 +200,56 @@ static void vp_ring_update(VpRing &r, int active, int round) {
     }
 }
 
-struct Side { lv_obj_t *btn, *name, *vp, *cp; };
 
-static void side_make(lv_obj_t *s, Side &d, int p, int x, Act a) {
-    d.btn = button(s, x, 122, 196, 180, 24, C_BG, C_BTN, a);
+// ---- scoreboard side: name + VP (tap: edit panel), CP chip (tap: spend 1) ----------------------
+struct Side { lv_obj_t *btn, *vp, *chip, *cp; };
+
+static void side_make(lv_obj_t *s, Side &d, int p, int x, Act open, Act spend) {
+    d.btn = button(s, x, 118, 196, 128, 24, C_BG, C_BTN, open);
     lv_obj_set_flex_flow(d.btn, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(d.btn, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(d.btn, 4, 0);
-    lv_obj_set_style_pad_top(d.btn, 4, 0);
-    char t[4];
-    snprintf(t, sizeof t, "P%d", p + 1);
-    d.name = lv_label_create(d.btn);
-    lv_obj_set_style_text_font(d.name, &barlow_22, 0);
-    lv_obj_set_style_text_color(d.name, lv_color_hex(PCOL[p]), 0);
-    lv_obj_set_style_text_letter_space(d.name, 2, 0);
-    lv_label_set_text(d.name, t);
+    lv_obj_set_style_pad_top(d.btn, 6, 0);
+    lv_obj_t *name = lv_label_create(d.btn);
+    lv_obj_set_style_text_font(name, &barlow_22, 0);
+    lv_obj_set_style_text_color(name, lv_color_hex(PCOL[p]), 0);
+    lv_obj_set_style_text_letter_space(name, 2, 0);
+    lv_label_set_text(name, p ? "P2" : "P1");
     d.vp = lv_label_create(d.btn);
     lv_obj_set_style_text_font(d.vp, &barlow_120, 0);
     lv_obj_set_style_text_color(d.vp, lv_color_hex(C_WHITE), 0);
     lv_label_set_text(d.vp, "0");
-    lv_obj_t *row = lv_obj_create(d.btn);
-    lv_obj_remove_style_all(row);
-    lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
-    lv_obj_set_style_pad_column(row, 5, 0);
-    lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
-    d.cp = lv_label_create(row);
+
+    // CP chip: a quiet pill so it reads as tappable; each tap spends 1
+    d.chip = button(s, x + 38, 252, 120, 50, 25, 0x12151A, C_BTN_DOWN, spend);
+    lv_obj_set_flex_flow(d.chip, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(d.chip, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(d.chip, 6, 0);
+    lv_obj_set_style_pad_bottom(d.chip, 8, 0);
+    d.cp = lv_label_create(d.chip);
     lv_obj_set_style_text_font(d.cp, &barlow_30, 0);
     lv_obj_set_style_text_color(d.cp, lv_color_hex(C_WHITE), 0);
     lv_label_set_text(d.cp, "0");
-    lv_obj_t *cpl = lv_label_create(row);
+    lv_obj_t *cpl = lv_label_create(d.chip);
     lv_obj_set_style_text_font(cpl, &barlow_16, 0);
     lv_obj_set_style_text_color(cpl, lv_color_hex(C_MUTED), 0);
     lv_obj_set_style_text_letter_space(cpl, 2, 0);
-    lv_obj_set_style_pad_bottom(cpl, 4, 0);
+    lv_obj_set_style_pad_bottom(cpl, 3, 0);
     lv_label_set_text(cpl, "CP");
 }
 
-static void side_update(Side &d, int p) {
+static void side_update(Side &d, int p, bool tappable) {
     lv_label_set_text_fmt(d.vp, "%d", g.vp(p));
     lv_label_set_text_fmt(d.cp, "%d", g.cp(p));
+    if (tappable) {
+        lv_obj_add_flag(d.btn, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(d.chip, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_opa(d.chip, LV_OPA_COVER, 0);
+    } else {
+        lv_obj_clear_flag(d.btn, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(d.chip, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_opa(d.chip, LV_OPA_TRANSP, 0);
+    }
 }
 
 struct Pill { lv_obj_t *btn, *small, *big; };
@@ -257,6 +264,128 @@ static void pill_make(lv_obj_t *s, Pill &pl, Act a, const char *small, const cha
     lv_obj_align(chev, LV_ALIGN_RIGHT_MID, -20, -2);
 }
 
+// ---- stepper panels: player edit, start of turn, end of turn ------------------------------------------
+enum Field { F_CP, F_PRI, F_SEC };
+enum PanelKind { K_PLAYER, K_START, K_END };
+struct Row { lv_obj_t *minus, *plus, *val, *cap; int p; Field f; bool on; };
+struct Panel {
+    PanelKind kind;
+    lv_obj_t *s, *ring, *head, *head2, *ok, *back;
+    VpRing vp;
+    Row row[3];
+};
+static Panel pl, st, en;
+
+static const char *field_name(Field f) { return f == F_CP ? "CP" : f == F_PRI ? "PRIMARY" : "SECONDARY"; }
+static int field_value(int p, Field f) { return f == F_CP ? g.cp(p) : f == F_PRI ? g.primary(p) : g.secondary(p); }
+
+static void build_panel(Panel &P, PanelKind kind) {
+    P.kind = kind;
+    lv_obj_t *s = P.s = screen();
+    P.ring = nullptr;
+    if (kind == K_PLAYER) P.ring = ring_arc(s, 1, 359, PCOL[0], 8);
+    else vp_ring_make(s, P.vp);
+    P.head = text(s, &barlow_22, PCOL[0], "", 0, 0, 0);
+    P.head2 = text(s, &barlow_22, C_WHITE, "", 0, 0, 0);
+    for (int r = 0; r < 3; r++) {
+        Row &R = P.row[r];
+        R.minus = button(s, 82, 0, 88, 74, 22, C_BTN, C_BTN_DOWN, (Act)(A_ROW + r * 2));
+        centred(R.minus, &barlow_38, C_WHITE, "–");
+        R.plus = button(s, 296, 0, 88, 74, 22, C_BTN, C_BTN_DOWN, (Act)(A_ROW + r * 2 + 1));
+        centred(R.plus, &barlow_38, C_WHITE, "+");
+        R.val = text(s, &barlow_52, C_WHITE, "0", 170, 0, 126);
+        R.cap = text(s, &barlow_16, C_MUTED, "", 160, 0, 146);
+        lv_obj_set_style_text_letter_space(R.cap, 2, 0);
+    }
+    P.back = nullptr;
+    if (kind == K_PLAYER) {
+        P.ok = button(s, 158, 372, 150, 52, 26, C_WHITE, C_WHITE_DOWN, A_DONE);
+        lv_obj_t *l = centred(P.ok, &barlow_22, 0x000000, "DONE");
+        lv_obj_set_style_text_letter_space(l, 2, 0);
+    } else if (kind == K_START) {
+        P.ok = button(s, 143, 352, 180, 52, 26, C_WHITE, C_WHITE_DOWN, A_CONFIRM);
+        lv_obj_t *l = centred(P.ok, &barlow_22, 0x000000, "START TURN");
+        lv_obj_set_style_text_letter_space(l, 2, 0);
+    } else {
+        P.back = button(s, 118, 352, 78, 50, 25, C_BTN, C_BTN_DOWN, A_BACK);
+        lv_obj_t *bl = centred(P.back, &barlow_16, C_WHITE, "BACK");
+        lv_obj_set_style_text_letter_space(bl, 2, 0);
+        P.ok = button(s, 204, 352, 144, 50, 25, C_WHITE, C_WHITE_DOWN, A_ENDTURN);
+        lv_obj_t *el = centred(P.ok, &barlow_22, 0x000000, "END TURN");
+        lv_obj_set_style_text_letter_space(el, 2, 0);
+    }
+}
+
+// which rows a panel shows right now
+static void panel_rows(Panel &P) {
+    int a = g.turn();
+    Row *R = P.row;
+    for (int r = 0; r < 3; r++) R[r].on = false;
+    if (P.kind == K_PLAYER) {
+        R[0] = {R[0].minus, R[0].plus, R[0].val, R[0].cap, edit_p, F_CP, true};
+        R[1] = {R[1].minus, R[1].plus, R[1].val, R[1].cap, edit_p, F_PRI, true};
+        R[2] = {R[2].minus, R[2].plus, R[2].val, R[2].cap, edit_p, F_SEC, true};
+    } else if (P.kind == K_START) {
+        R[0] = {R[0].minus, R[0].plus, R[0].val, R[0].cap, 0, F_CP, true};
+        R[1] = {R[1].minus, R[1].plus, R[1].val, R[1].cap, 1, F_CP, true};
+        R[2] = {R[2].minus, R[2].plus, R[2].val, R[2].cap, a, F_PRI, g.primary_at_start()};
+    } else {
+        bool pri = g.primary_at_end();
+        int r = 0;
+        if (pri) { R[r] = {R[r].minus, R[r].plus, R[r].val, R[r].cap, a, F_PRI, true}; r++; }
+        R[r] = {R[r].minus, R[r].plus, R[r].val, R[r].cap, 0, F_SEC, true}; r++;
+        R[r] = {R[r].minus, R[r].plus, R[r].val, R[r].cap, 1, F_SEC, true};
+    }
+}
+
+static void update_panel(Panel &P) {
+    panel_rows(P);
+    int n = 0;
+    for (int r = 0; r < 3; r++) n += P.row[r].on;
+    static const int ys3[3] = {96, 180, 264}, ys2[2] = {118, 214};
+    const int *ys = n == 3 ? ys3 : ys2;
+    if (P.kind == K_PLAYER) { static const int ysp[3] = {100, 196, 282}; ys = ysp; }
+    int k = 0;
+    for (int r = 0; r < 3; r++) {
+        Row &R = P.row[r];
+        lv_obj_t *objs[4] = {R.minus, R.plus, R.val, R.cap};
+        for (lv_obj_t *o : objs) show(o, R.on);
+        if (!R.on) continue;
+        int y = ys[k++];
+        lv_obj_set_y(R.minus, y);
+        lv_obj_set_y(R.plus, y);
+        lv_obj_set_y(R.val, y + 10);
+        lv_obj_set_y(R.cap, y + 50);
+        lv_label_set_text_fmt(R.val, "%d", field_value(R.p, R.f));
+        if (P.kind == K_PLAYER) {
+            lv_label_set_text(R.cap, field_name(R.f));
+            set_text_color(R.cap, C_MUTED);
+        } else {
+            lv_label_set_text_fmt(R.cap, "P%d %s", R.p + 1, field_name(R.f));
+            set_text_color(R.cap, PCOL[R.p]);
+        }
+    }
+    // header: coloured part + white part, centred together
+    int a = g.turn();
+    if (P.kind == K_PLAYER) {
+        set_arc_color(P.ring, PCOL[edit_p]);
+        lv_label_set_text_fmt(P.head, "P%d", edit_p + 1);
+        set_text_color(P.head, PCOL[edit_p]);
+        lv_label_set_text_fmt(P.head2, "%d VP", g.vp(edit_p));
+    } else {
+        vp_ring_update(P.vp, a, g.round());
+        lv_label_set_text_fmt(P.head, "P%d", a + 1);
+        set_text_color(P.head, PCOL[a]);
+        if (P.kind == K_START) lv_label_set_text_fmt(P.head2, "START OF TURN · R%d", g.round());
+        else lv_label_set_text(P.head2, g.last_turn() ? "END OF GAME" : "END OF TURN");
+    }
+    lv_obj_update_layout(P.s);
+    int w1 = lv_obj_get_width(P.head), w2 = lv_obj_get_width(P.head2), gap = 10;
+    int x0 = CX - (w1 + gap + w2) / 2, y = P.kind == K_PLAYER ? 58 : (n == 3 ? 52 : 64);
+    lv_obj_set_pos(P.head, x0, y);
+    lv_obj_set_pos(P.head2, x0 + w1 + gap, y);
+}
+
 // ---- screens ------------------------------------------------------------------------------------
 static struct {
     lv_obj_t *s, *batt, *pick[2], *pick_l[2], *resume;
@@ -266,15 +395,6 @@ static struct {
     lv_obj_t *s, *head, *who, *round, *toast, *toast_l;
     VpRing ring; Side side[2]; Pill pill;
 } bd;
-struct Panel {
-    lv_obj_t *s, *ring, *name, *total, *val[3];
-    bool score;   // end-of-turn scoring (primary, secondary, CP + END TURN) vs plain edit (CP first + DONE)
-};
-static Panel pl, sc;
-static struct {
-    lv_obj_t *s, *title, *name[2], *gain[2], *info[2];
-    VpRing ring;
-} cm;
 static struct {
     lv_obj_t *s; VpRing ring; Side side[2];
 } cf;
@@ -325,7 +445,7 @@ static void build_board() {
     vp_ring_make(s, bd.ring);
     bd.head = lv_obj_create(s);
     lv_obj_remove_style_all(bd.head);
-    lv_obj_set_pos(bd.head, 103, 52);
+    lv_obj_set_pos(bd.head, 103, 50);
     lv_obj_set_size(bd.head, 260, 64);
     lv_obj_add_flag(bd.head, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(bd.head, on_event, LV_EVENT_ALL, (void *)A_SETUP);
@@ -336,10 +456,10 @@ static void build_board() {
     bd.toast = box(s, 103, 58, 260, 50, 25, C_BTN);
     bd.toast_l = centred(bd.toast, &barlow_22, C_WHITE, "");
     lv_obj_set_style_text_letter_space(bd.toast_l, 1, 0);
-    side_make(s, bd.side[0], 0, 34, A_OPEN1);
-    side_make(s, bd.side[1], 1, 236, A_OPEN2);
+    side_make(s, bd.side[0], 0, 34, A_OPEN1, A_SPEND1);
+    side_make(s, bd.side[1], 1, 236, A_OPEN2, A_SPEND2);
     divider(s);
-    pill_make(s, bd.pill, A_NEXT, "END OF TURN", "SCORE");
+    pill_make(s, bd.pill, A_SCORE, "END OF TURN", "SCORE");
     lv_obj_t *u = button(s, 199, 384, 68, 52, 26, C_BTN, C_BTN_DOWN, A_UNDO);
     lv_obj_t *ul = centred(u, &barlow_16, C_WHITE, "UNDO");
     lv_obj_set_style_text_letter_space(ul, 2, 0);
@@ -364,102 +484,8 @@ static void update_board() {
     }
     show(bd.toast, has_banner || low);
     show(bd.head, !(has_banner || low));
-    for (int p = 0; p < 2; p++) side_update(bd.side[p], p);
+    for (int p = 0; p < 2; p++) side_update(bd.side[p], p, true);
     lv_label_set_text(bd.pill.small, g.last_turn() ? "END OF GAME" : "END OF TURN");
-}
-
-static void build_panel(Panel &P, bool score) {
-    P.score = score;
-    lv_obj_t *s = P.s = screen();
-    P.ring = ring_arc(s, 1, 359, PCOL[0], 8);
-    P.name = text(s, &barlow_22, PCOL[0], "P1", 0, 0, 0);
-    P.total = text(s, &barlow_22, C_WHITE, "", 0, 0, 0);
-    // rows: [value index, caption, minus, plus]
-    static const char *const caps[3] = {"CP", "PRIMARY", "SECONDARY"};
-    static const Act acts[3][2] = {{A_CP_M, A_CP_P}, {A_PRI_M, A_PRI_P}, {A_SEC_M, A_SEC_P}};
-    static const int order_edit[3] = {0, 1, 2}, order_score[3] = {1, 2, 0};
-    const int *order = score ? order_score : order_edit;
-    static const int ys_edit[3] = {100, 196, 282}, ys_score[3] = {96, 180, 264};
-    const int *ys = score ? ys_score : ys_edit;
-    for (int r = 0; r < 3; r++) {
-        int k = order[r], y = ys[r];
-        lv_obj_t *m = button(s, 82, y, 88, 74, 22, C_BTN, C_BTN_DOWN, acts[k][0]);
-        centred(m, &barlow_38, C_WHITE, "–");
-        lv_obj_t *p = button(s, 296, y, 88, 74, 22, C_BTN, C_BTN_DOWN, acts[k][1]);
-        centred(p, &barlow_38, C_WHITE, "+");
-        P.val[k] = text(s, &barlow_52, C_WHITE, "0", 170, y + 10, 126);
-        lv_obj_t *c = text(s, &barlow_16, C_MUTED, caps[k], 170, y + 50, 126);
-        lv_obj_set_style_text_letter_space(c, 2, 0);
-    }
-    if (score) {
-        box(s, 120, 255, 226, 1, 0, C_LINE);   // VP rows above, CP below
-        lv_obj_t *b = button(s, 118, 352, 78, 50, 25, C_BTN, C_BTN_DOWN, A_BACK);
-        lv_obj_t *bl = centred(b, &barlow_16, C_WHITE, "BACK");
-        lv_obj_set_style_text_letter_space(bl, 2, 0);
-        lv_obj_t *e = button(s, 204, 352, 144, 50, 25, C_WHITE, C_WHITE_DOWN, A_ENDTURN);
-        lv_obj_t *el = centred(e, &barlow_22, 0x000000, "END TURN");
-        lv_obj_set_style_text_letter_space(el, 2, 0);
-    } else {
-        box(s, 120, 186, 226, 1, 0, C_LINE);
-        lv_obj_t *d = button(s, 158, 372, 150, 52, 26, C_WHITE, C_WHITE_DOWN, A_DONE);
-        lv_obj_t *dl = centred(d, &barlow_22, 0x000000, "DONE");
-        lv_obj_set_style_text_letter_space(dl, 2, 0);
-    }
-}
-
-static void update_panel(Panel &P) {
-    int p = edit_p;
-    set_arc_color(P.ring, PCOL[p]);
-    if (P.score) lv_label_set_text_fmt(P.name, g.last_turn() ? "P%d · END OF GAME" : "P%d · END OF TURN", p + 1);
-    else lv_label_set_text_fmt(P.name, "P%d", p + 1);
-    set_text_color(P.name, PCOL[p]);
-    lv_label_set_text_fmt(P.total, "%d VP", g.vp(p));
-    lv_obj_update_layout(P.s);
-    int wn = lv_obj_get_width(P.name), wt = lv_obj_get_width(P.total), gap = 10;
-    int x0 = CX - (wn + gap + wt) / 2, y = P.score ? 50 : 58;
-    lv_obj_set_pos(P.name, x0, y);
-    lv_obj_set_pos(P.total, x0 + wn + gap, y);
-    lv_label_set_text_fmt(P.val[0], "%d", g.cp(p));
-    lv_label_set_text_fmt(P.val[1], "%d", g.primary(p));
-    lv_label_set_text_fmt(P.val[2], "%d", g.secondary(p));
-}
-
-static void build_player() { build_panel(pl, false); }
-static void update_player() { update_panel(pl); }
-static void build_score() { build_panel(sc, true); }
-static void update_score() { update_panel(sc); }
-
-static void build_command() {
-    lv_obj_t *s = cm.s = screen();
-    vp_ring_make(s, cm.ring);
-    cm.title = text(s, &barlow_30, C_WHITE, "COMMAND PHASE", 0, 62);
-    lv_obj_set_style_text_letter_space(cm.title, 2, 0);
-    for (int p = 0; p < 2; p++) {
-        int xc = p ? 331 : 135;
-        cm.name[p] = text(s, &barlow_22, PCOL[p], p ? "P2" : "P1", xc - 70, 104, 140);
-        lv_obj_set_style_text_letter_space(cm.name[p], 2, 0);
-        lv_obj_t *plus = button(s, xc - 48, 136, 96, 56, 20, C_BTN, C_BTN_DOWN, p ? A_G2_P : A_G1_P);
-        centred(plus, &barlow_38, C_WHITE, "+");
-        cm.gain[p] = text(s, &barlow_52, PCOL[p], "+1", xc - 70, 204, 140);
-        cm.info[p] = text(s, &barlow_16, C_MUTED, "", xc - 70, 248, 140);
-        lv_obj_t *minus = button(s, xc - 48, 276, 96, 56, 20, C_BTN, C_BTN_DOWN, p ? A_G2_M : A_G1_M);
-        centred(minus, &barlow_38, C_WHITE, "–");
-    }
-    divider(s);
-    lv_obj_t *sk = button(s, 103, 348, 84, 52, 26, C_BTN, C_BTN_DOWN, A_SKIP);
-    lv_obj_t *skl = centred(sk, &barlow_16, C_WHITE, "SKIP");
-    lv_obj_set_style_text_letter_space(skl, 2, 0);
-    lv_obj_t *ok = button(s, 195, 348, 168, 52, 26, C_WHITE, C_WHITE_DOWN, A_CONFIRM);
-    lv_obj_t *okl = centred(ok, &barlow_22, 0x000000, "CONFIRM");
-    lv_obj_set_style_text_letter_space(okl, 2, 0);
-}
-
-static void update_command() {
-    vp_ring_update(cm.ring, g.turn(), g.round());
-    for (int p = 0; p < 2; p++) {
-        lv_label_set_text_fmt(cm.gain[p], "+%d", gain[p]);
-        lv_label_set_text_fmt(cm.info[p], "CP %d › %d", g.cp(p), g.cp(p) + gain[p]);
-    }
 }
 
 static void build_confirm() {
@@ -467,9 +493,8 @@ static void build_confirm() {
     vp_ring_make(s, cf.ring);
     lv_obj_t *t = text(s, &barlow_38, C_WHITE, "END GAME?", 0, 62);
     lv_obj_set_style_text_letter_space(t, 2, 0);
-    side_make(s, cf.side[0], 0, 34, A_BACK);
-    side_make(s, cf.side[1], 1, 236, A_BACK);
-    for (int p = 0; p < 2; p++) lv_obj_clear_flag(cf.side[p].btn, LV_OBJ_FLAG_CLICKABLE);
+    side_make(s, cf.side[0], 0, 34, A_BACK, A_BACK);
+    side_make(s, cf.side[1], 1, 236, A_BACK, A_BACK);
     divider(s);
     Pill pill;
     pill_make(s, pill, A_FINISH, "FINAL SCORE", "FINISH");
@@ -480,7 +505,7 @@ static void build_confirm() {
 
 static void update_confirm() {
     vp_ring_update(cf.ring, g.turn(), g.round());
-    for (int p = 0; p < 2; p++) side_update(cf.side[p], p);
+    for (int p = 0; p < 2; p++) side_update(cf.side[p], p, false);
 }
 
 static void build_result() {
@@ -511,13 +536,10 @@ static void update_result() {
         lv_label_set_text_fmt(rs.title, "P%d WINS", w + 1);
         set_text_color(rs.title, PCOL[w]);
     }
-    int a = g.vp(0), b = g.vp(1);
-    float split = (a + b) ? 360.0f * a / (a + b) : 180.0f;
-    if (split < 8) split = 8;
-    if (split > 352) split = 352;
-    // P1's share on the left (counter-clockwise from the top), P2's on the right
-    set_arc_angles(rs.arc[0], 360 - split + 3, 357);
-    set_arc_angles(rs.arc[1], 3, 360 - split - 3);
+    float b, e;
+    vp_split(b, e);
+    set_arc_angles(rs.arc[0], b + 3, 357);
+    set_arc_angles(rs.arc[1], 3, e - 3);
     for (int p = 0; p < 2; p++) lv_label_set_text_fmt(rs.score[p], "%d", g.vp(p));
     char q[48];
     g.qr_payload(q, sizeof q);
@@ -556,8 +578,8 @@ static lv_obj_t *screen_of(View v) {
         case View::Setup: return su.s;
         case View::Board: return bd.s;
         case View::Player: return pl.s;
-        case View::Score: return sc.s;
-        case View::Command: return cm.s;
+        case View::Start: return st.s;
+        case View::End: return en.s;
         case View::Confirm: return cf.s;
         case View::Result: return rs.s;
         case View::Screensaver: return sv.s;
@@ -565,13 +587,15 @@ static lv_obj_t *screen_of(View v) {
     return bd.s;
 }
 
+static Panel *panel_of(View v) {
+    return v == View::Player ? &pl : v == View::Start ? &st : v == View::End ? &en : nullptr;
+}
+
 static void refresh() {
     switch (view) {
         case View::Setup: update_setup(); break;
         case View::Board: update_board(); break;
-        case View::Player: update_player(); break;
-        case View::Score: update_score(); break;
-        case View::Command: update_command(); break;
+        case View::Player: case View::Start: case View::End: update_panel(*panel_of(view)); break;
         case View::Confirm: update_confirm(); break;
         case View::Result: update_result(); break;
         case View::Screensaver: update_saver(); break;
@@ -586,10 +610,8 @@ static void go(View v) {
 
 static void route() {
     if (g.over()) go(View::Result);
-    else if (g.pending()) {
-        gain[0] = gain[1] = rules::CP_GAIN;
-        go(View::Command);
-    } else go(View::Board);
+    else if (g.pending()) go(View::Start);
+    else go(View::Board);
 }
 
 static void save() {
@@ -607,11 +629,28 @@ static void set_banner(const char *t, bool alert) {
     banner_until = now + BANNER_MS;
 }
 
+static void step(int p, Field f, int n) {
+    if (f == F_CP) g.add_cp(p, n);
+    else if (f == F_PRI) g.add_primary(p, n);
+    else g.add_secondary(p, n);
+}
+
 static void act(Act a, lv_event_code_t code) {
     bool tap = code == LV_EVENT_SHORT_CLICKED;
     bool hold = code == LV_EVENT_LONG_PRESSED || code == LV_EVENT_LONG_PRESSED_REPEAT;
-    int vp_step = tap ? 1 : (hold ? 5 : 0);
-    int cp_step = (tap || code == LV_EVENT_LONG_PRESSED_REPEAT) ? 1 : 0;
+    if (a >= A_ROW) {
+        Panel *P = panel_of(view);
+        int r = (a - A_ROW) / 2, sign = (a - A_ROW) % 2 ? 1 : -1;
+        if (!P || r > 2 || !P->row[r].on) return;
+        Row &R = P->row[r];
+        // CP: tap = 1, holding repeats 1. VP: tap = 1, hold = 5 (repeats)
+        int n = R.f == F_CP ? ((tap || code == LV_EVENT_LONG_PRESSED_REPEAT) ? 1 : 0) : (tap ? 1 : (hold ? 5 : 0));
+        if (!n) return;
+        step(R.p, R.f, sign * n);
+        refresh();
+        save();
+        return;
+    }
     switch (a) {
         case A_PICK1: case A_PICK2: if (tap) { first_pick = a == A_PICK2; update_setup(); } return;
         case A_START: if (tap) { g.start(first_pick); can_resume = true; route(); } break;
@@ -619,12 +658,7 @@ static void act(Act a, lv_event_code_t code) {
         case A_SETUP:
             if (code == LV_EVENT_LONG_PRESSED) { can_resume = true; go(View::Setup); }
             return;
-        case A_NEXT: if (tap) { edit_p = g.turn(); go(View::Score); } return;
-        case A_ENDTURN:
-            if (!tap) return;
-            if (g.end_turn()) route();
-            else go(View::Confirm);
-            break;
+        case A_SCORE: if (tap) go(View::End); return;
         case A_UNDO: {
             if (!tap) return;
             char m[48];
@@ -632,27 +666,32 @@ static void act(Act a, lv_event_code_t code) {
             break;
         }
         case A_OPEN1: case A_OPEN2: if (tap) { edit_p = a == A_OPEN2; go(View::Player); } return;
-        case A_CP_M: if (!cp_step) return; g.add_cp(edit_p, -cp_step); break;
-        case A_CP_P: if (!cp_step) return; g.add_cp(edit_p, cp_step); break;
-        case A_PRI_M: if (!vp_step) return; g.add_primary(edit_p, -vp_step); break;
-        case A_PRI_P: if (!vp_step) return; g.add_primary(edit_p, vp_step); break;
-        case A_SEC_M: if (!vp_step) return; g.add_secondary(edit_p, -vp_step); break;
-        case A_SEC_P: if (!vp_step) return; g.add_secondary(edit_p, vp_step); break;
-        case A_DONE: if (tap) go(View::Board); return;
-        case A_G1_P: case A_G1_M: case A_G2_P: case A_G2_M: {
-            if (!cp_step) return;
-            int p = (a == A_G2_P || a == A_G2_M), d = (a == A_G1_P || a == A_G2_P) ? 1 : -1;
-            gain[p] += d;
-            if (gain[p] < 0) gain[p] = 0;
-            if (gain[p] > 9) gain[p] = 9;
-            update_command();
-            return;
+        case A_SPEND1: case A_SPEND2: {
+            if (!tap) return;
+            int p = a == A_SPEND2;
+            char m[48];
+            if (g.cp(p) == 0) {
+                snprintf(m, sizeof m, "P%d HAS NO CP", p + 1);
+                set_banner(m, true);
+                update_board();
+                return;
+            }
+            g.add_cp(p, -1);
+            snprintf(m, sizeof m, "P%d –1 CP · %d LEFT", p + 1, g.cp(p));
+            set_banner(m, false);
+            break;
         }
-        case A_SKIP: if (tap) { g.command_gain(0, 0); route(); } break;
-        case A_CONFIRM: if (tap) { g.command_gain(gain[0], gain[1]); route(); } break;
+        case A_DONE: if (tap) go(View::Board); return;
+        case A_CONFIRM: if (tap) { g.start_turn(); route(); } break;
+        case A_ENDTURN:
+            if (!tap) return;
+            if (g.end_turn()) route();
+            else go(View::Confirm);
+            break;
         case A_FINISH: if (tap) { g.finish(); route(); } break;
         case A_BACK: if (tap) go(View::Board); return;
         case A_NEWGAME: if (tap) { can_resume = false; go(View::Setup); } return;
+        default: return;
     }
     refresh();
     save();
@@ -674,9 +713,9 @@ void ui_init(const uint8_t *saved, size_t saved_len, SaveFn fn) {
     }
     build_setup();
     build_board();
-    build_player();
-    build_score();
-    build_command();
+    build_panel(pl, K_PLAYER);
+    build_panel(st, K_START);
+    build_panel(en, K_END);
     build_confirm();
     build_result();
     build_saver();
@@ -725,7 +764,6 @@ Game &ui_game() { return g; }
 
 void ui_debug_show(View v, int player) {
     edit_p = player;
-    if (v == View::Command) gain[0] = 2, gain[1] = 1;
     go(v);
 }
 
@@ -734,9 +772,7 @@ void ui_debug_banner(const char *t, bool alert) {
     refresh();
 }
 
-void ui_debug_drift(int dx, int dy) {
-    (void)dx;
-    (void)dy;
+void ui_debug_drift(int, int) {
     drift_i = 1;
     if (view == View::Screensaver) update_saver();
 }

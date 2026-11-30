@@ -46,12 +46,14 @@ tools/package.sh                     # installer site into site/ (open site/inde
 ## Behaviour
 
 - **Boot:** a game in progress resumes on its screen; otherwise pick who goes first and START.
-- **Start of turn:** per-player CP gain (default +1), CONFIRM or SKIP.
-- **During the turn:** the outer ring is the VP split (P1 left, P2 right, active player in full colour);
-  pips at the top show the round. Tap a side to edit that player's CP / primary / secondary
-  at any time (hold ± on VP = steps of 5).
-- **End of turn:** SCORE opens the active player's primary, secondary and CP; END TURN hands over.
-  After the last turn of round 5 it asks to finish. **UNDO** reverts the last change (30 deep).
+- **Start of turn:** both players' CP totals (±, no automatic gain) and, from round 2, the active
+  player's primary. START TURN.
+- **During the turn:** tap a player's CP chip to spend 1 (banner + UNDO); tap their VP to open the
+  edit panel. The outer ring is the VP split (P1 left, P2 right, active player in full colour);
+  pips at the top show the round.
+- **End of turn:** SCORE opens both players' secondaries (hold ± = steps of 5); END TURN hands over.
+  On the very last turn the player going last also scores primary here, then it asks to finish.
+  **UNDO** reverts the last change (30 deep).
 - Hold the turn name: back to the new-game screen (RESUME returns to the game).
 - **Power:** 30 s untouched → dim screen with a large score (moves a few px every minute against burn-in);
   3 min → panel off, CPU light-sleeps, a tap wakes it; 60 min → save and full power-off
@@ -63,7 +65,7 @@ tools/package.sh                     # installer site into site/ (open site/inde
 
 ## Rules knobs
 
-`src/game.h`: `ROUNDS`, `CP_GAIN`. Not checked against the
+`src/game.h`: `ROUNDS`, `PRIMARY_FROM_ROUND`. Not checked against the
 current edition's rules: change them if they differ.
 
 ## Not yet verified on hardware

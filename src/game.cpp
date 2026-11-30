@@ -42,14 +42,9 @@ void Game::add_cp(int p, int n) { add(s_.cp, p, n); }
 void Game::add_primary(int p, int n) { add(s_.prim, p, n); }
 void Game::add_secondary(int p, int n) { add(s_.sec, p, n); }
 
-void Game::command_gain(int g1, int g2) {
+void Game::start_turn() {
     push();
     s_.pending = 0;
-    int g[2] = {g1, g2};
-    for (int p = 0; p < 2; p++) {
-        int v = s_.cp[p] + (g[p] > 0 ? g[p] : 0);
-        s_.cp[p] = (uint8_t)(v > rules::MAX_VALUE ? rules::MAX_VALUE : v);
-    }
 }
 
 bool Game::last_turn() const { return is_last_turn() && s_.round >= rules::ROUNDS; }
@@ -88,7 +83,7 @@ bool Game::undo(char *msg, size_t len) {
     else if (before.round != after.round || before.turn != after.turn)
         snprintf(msg, len, "UNDONE · TURN");
     else if (before.pending != after.pending)
-        snprintf(msg, len, "UNDONE · CP GAIN");
+        snprintf(msg, len, "UNDONE · START OF TURN");
     else
         snprintf(msg, len, "UNDONE · %s", after.over ? "END" : "CHANGE");
     return true;

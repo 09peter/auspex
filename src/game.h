@@ -1,5 +1,5 @@
 // Auspex game state: rounds, turns, CP, VP, undo, save format.
-// A turn is: start (CP gain prompt) -> play -> end (scoring) -> next player's turn.
+// A turn is: start (CP totals, primary) -> play (spend CP) -> end (secondaries) -> next player's turn.
 // Plain C++, no Arduino or LVGL: compiled on the board and in the host tests.
 #pragma once
 #include <stddef.h>
@@ -7,7 +7,7 @@
 
 namespace rules {
 constexpr int ROUNDS = 5;
-constexpr int CP_GAIN = 1;     // default per-player CP gain offered at the start of each turn
+constexpr int PRIMARY_FROM_ROUND = 2;  // primary is scored at the start of a turn from this round on
 constexpr int MAX_VALUE = 250; // CP / VP clamp (fits a byte in the save)
 }  // namespace rules
 
@@ -30,7 +30,7 @@ public:
     int round() const { return s_.round; }
     int turn() const { return s_.turn; }      // player (0 or 1) whose turn it is
     int first() const { return s_.first; }
-    bool pending() const { return s_.pending; }  // start-of-turn CP prompt not answered yet
+    bool pending() const { return s_.pending; }  // start-of-turn screen not confirmed yet
     bool over() const { return s_.over; }
     int cp(int p) const { return s_.cp[p]; }
     int primary(int p) const { return s_.prim[p]; }
@@ -43,9 +43,13 @@ public:
     void add_cp(int p, int n);
     void add_primary(int p, int n);
     void add_secondary(int p, int n);
-    void command_gain(int gain_p1, int gain_p2);   // answer the prompt; (0, 0) = skip
+    void start_turn();      // confirm the start-of-turn screen
     bool end_turn();        // false (and no change) after the very last turn
     bool last_turn() const;  // the final turn of the game
+    // Primary for the active player: at the start of the turn, except on the very last turn,
+    // where the player going last scores it at the end.
+    bool primary_at_start() const { return round() >= rules::PRIMARY_FROM_ROUND && !last_turn(); }
+    bool primary_at_end() const { return last_turn(); }
     void finish();
     // Revert the last change. Writes a short description to `msg`, returns false if nothing to undo.
     bool undo(char *msg, size_t len);

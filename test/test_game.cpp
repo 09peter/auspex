@@ -14,7 +14,9 @@ static int walk_to_end(Game &g, int turns[][2], int *n) {
             turns[*n][0] = g.round();
             turns[*n][1] = g.turn();
             (*n)++;
-            g.command_gain(1, 1);
+            g.add_cp(0, 1);
+            g.add_cp(1, 1);
+            g.start_turn();
         }
         if (!g.end_turn()) return 0;
     }
@@ -27,7 +29,10 @@ int main() {
     g.start(0);
     CHECK(g.started() && g.pending() && g.round() == 1 && g.turn() == 0);
 
-    g.command_gain(2, 1);
+    CHECK(!g.primary_at_start() && !g.primary_at_end());   // round 1: no primary
+    g.add_cp(0, 2);
+    g.add_cp(1, 1);
+    g.start_turn();
     CHECK(g.cp(0) == 2 && g.cp(1) == 1 && !g.pending());
     g.add_cp(0, -1);
     g.add_cp(0, -5);  // clamps at 0
@@ -50,6 +55,7 @@ int main() {
     CHECK(n == 10);
     for (int i = 0; i < 10; i++) CHECK(turns[i][0] == i / 2 + 1 && turns[i][1] == i % 2);
     CHECK(g.round() == 5 && g.turn() == 1 && g.last_turn());
+    CHECK(!g.primary_at_start() && g.primary_at_end());    // player going last: primary at the end
     CHECK(g.cp(0) == 10 && g.cp(1) == 10);
     Snapshot before = g.snapshot();
     CHECK(!g.end_turn() && g.snapshot() == before);
@@ -80,11 +86,15 @@ int main() {
 
     // second player first
     g.start(1);
-    g.command_gain(0, 0);
+    g.start_turn();
     CHECK(!g.last_turn());
     g.end_turn();
     CHECK(g.turn() == 0 && g.round() == 1 && g.pending());
     CHECK(g.undo(msg, sizeof msg) && strcmp(msg, "UNDONE · TURN") == 0 && g.turn() == 1 && !g.pending());
+    CHECK(g.undo(msg, sizeof msg) && strcmp(msg, "UNDONE · START OF TURN") == 0 && g.pending());
+    // round 2 onwards: primary at the start
+    g.start_turn(); g.end_turn(); g.start_turn(); g.end_turn();
+    CHECK(g.round() == 2 && g.primary_at_start() && !g.primary_at_end());
 
     // undo depth bounded, oldest entries dropped
     for (int i = 0; i < Game::UNDO_DEPTH + 10; i++) g.add_cp(0, 1);

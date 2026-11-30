@@ -5,7 +5,7 @@
 
 #include "game.h"
 
-enum class View { Setup, Board, Player, Score, Command, Confirm, Result, Screensaver };
+enum class View { Setup, Board, Player, Start, End, Confirm, Result, Screensaver };
 
 using SaveFn = void (*)(const uint8_t *data, size_t len);
 
