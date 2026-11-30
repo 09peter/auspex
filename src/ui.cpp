@@ -12,7 +12,6 @@ LV_FONT_DECLARE(barlow_22)
 LV_FONT_DECLARE(barlow_30)
 LV_FONT_DECLARE(barlow_38)
 LV_FONT_DECLARE(barlow_52)
-LV_FONT_DECLARE(barlow_72)
 LV_FONT_DECLARE(barlow_120)
 LV_FONT_DECLARE(barlow_150)
 
@@ -97,10 +96,12 @@ static lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h, int radius, u
 }
 
 // text label: x/y = top-left, w = width (text centred inside), w = 0: size to content
-static lv_obj_t *text(lv_obj_t *parent, const lv_font_t *font, uint32_t color, const char *t, int x, int y, int w = 466) {
+static lv_obj_t *text(lv_obj_t *parent, const lv_font_t *font, uint32_t color, const char *t, int x, int y, int w = 466,
+                       int spacing = 0) {
     lv_obj_t *l = lv_label_create(parent);
     lv_obj_set_style_text_font(l, font, 0);
     lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    lv_obj_set_style_text_letter_space(l, spacing, 0);
     lv_label_set_text(l, t);
     if (w > 0) {
         lv_obj_set_width(l, w);
@@ -120,16 +121,17 @@ static lv_obj_t *button(lv_obj_t *parent, int x, int y, int w, int h, int radius
     return b;
 }
 
-static lv_obj_t *centred(lv_obj_t *parent, const lv_font_t *font, uint32_t color, const char *t) {
-    lv_obj_t *l = lv_label_create(parent);
-    lv_obj_set_style_text_font(l, font, 0);
-    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
-    lv_label_set_text(l, t);
+static lv_obj_t *centred(lv_obj_t *parent, const lv_font_t *font, uint32_t color, const char *t, int spacing = 0) {
+    lv_obj_t *l = text(parent, font, color, t, 0, 0, 0, spacing);
     lv_obj_center(l);
     return l;
 }
 
 // arc centred on the panel. Angles in degrees, 0 = 12 o'clock, clockwise.
+static void set_arc_angles(lv_obj_t *a, float a0, float a1) {
+    lv_arc_set_bg_angles(a, (uint16_t)fmodf(a0 + 270.0f, 360.0f), (uint16_t)fmodf(a1 + 270.0f, 360.0f));
+}
+
 static lv_obj_t *ring_arc(lv_obj_t *parent, float a0, float a1, uint32_t color, int width, int radius = 224) {
     lv_obj_t *a = lv_arc_create(parent);
     lv_obj_remove_style_all(a);
@@ -140,13 +142,9 @@ static lv_obj_t *ring_arc(lv_obj_t *parent, float a0, float a1, uint32_t color, 
     lv_obj_set_style_arc_rounded(a, true, LV_PART_MAIN);
     lv_obj_set_style_arc_color(a, lv_color_hex(color), LV_PART_MAIN);
     lv_obj_set_style_arc_opa(a, LV_OPA_COVER, LV_PART_MAIN);
-    lv_arc_set_bg_angles(a, (uint16_t)fmodf(a0 + 270.0f, 360.0f), (uint16_t)fmodf(a1 + 270.0f, 360.0f));
+    set_arc_angles(a, a0, a1);
     lv_obj_clear_flag(a, LV_OBJ_FLAG_CLICKABLE);
     return a;
-}
-
-static void set_arc_angles(lv_obj_t *a, float a0, float a1) {
-    lv_arc_set_bg_angles(a, (uint16_t)fmodf(a0 + 270.0f, 360.0f), (uint16_t)fmodf(a1 + 270.0f, 360.0f));
 }
 
 static void set_color(lv_obj_t *o, uint32_t c) { lv_obj_set_style_bg_color(o, lv_color_hex(c), 0); }
@@ -173,10 +171,10 @@ static void vp_split(float &p1_from, float &p2_to) {
     p2_to = 360 - split;
 }
 
-static void vp_ring_make(lv_obj_t *s, VpRing &r) {
-    r.arc[0] = ring_arc(s, 184, 356, PCOL[0], 8);
-    r.arc[1] = ring_arc(s, 4, 176, PCOL[1], 8);
-    for (int i = 0; i < 5; i++) r.pip[i] = box(s, 0, 0, 14, 14, LV_RADIUS_CIRCLE, C_WHITE);
+static void vp_ring_make(lv_obj_t *s, VpRing &r, int width = 8, bool pips = true) {
+    r.arc[0] = ring_arc(s, 184, 356, PCOL[0], width);
+    r.arc[1] = ring_arc(s, 4, 176, PCOL[1], width);
+    for (int i = 0; i < 5; i++) r.pip[i] = pips ? box(s, 0, 0, 14, 14, LV_RADIUS_CIRCLE, C_WHITE) : nullptr;
 }
 
 static void vp_ring_update(VpRing &r, int active, int round) {
@@ -185,7 +183,7 @@ static void vp_ring_update(VpRing &r, int active, int round) {
     set_arc_angles(r.arc[0], b + 3, 357);
     set_arc_angles(r.arc[1], 3, e - 3);
     for (int p = 0; p < 2; p++) set_arc_color(r.arc[p], p == active || active < 0 ? PCOL[p] : PMID[p]);
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 5 && r.pip[i]; i++) {
         lv_obj_t *o = r.pip[i];
         int n = i + 1;
         int size = n < round ? 10 : (n == round ? 14 : 9);
@@ -219,15 +217,8 @@ static void side_make(lv_obj_t *s, Side &d, int p, int x, Act open, Act spend) {
     lv_obj_set_flex_align(d.btn, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(d.btn, 4, 0);
     lv_obj_set_style_pad_top(d.btn, 6, 0);
-    lv_obj_t *name = lv_label_create(d.btn);
-    lv_obj_set_style_text_font(name, &barlow_22, 0);
-    lv_obj_set_style_text_color(name, lv_color_hex(PCOL[p]), 0);
-    lv_obj_set_style_text_letter_space(name, 2, 0);
-    lv_label_set_text(name, p ? "P2" : "P1");
-    d.vp = lv_label_create(d.btn);
-    lv_obj_set_style_text_font(d.vp, &barlow_120, 0);
-    lv_obj_set_style_text_color(d.vp, lv_color_hex(C_WHITE), 0);
-    lv_label_set_text(d.vp, "0");
+    text(d.btn, &barlow_22, PCOL[p], p ? "P2" : "P1", 0, 0, 0, 2);
+    d.vp = text(d.btn, &barlow_120, C_WHITE, "0", 0, 0, 0);
 
     // CP chip: a quiet pill so it reads as tappable; each tap spends 1
     d.chip = button(s, x + 38, 252, 120, 50, 25, 0x12151A, C_BTN_DOWN, spend);
@@ -235,16 +226,8 @@ static void side_make(lv_obj_t *s, Side &d, int p, int x, Act open, Act spend) {
     lv_obj_set_flex_align(d.chip, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(d.chip, 6, 0);
     lv_obj_set_style_pad_bottom(d.chip, 8, 0);
-    d.cp = lv_label_create(d.chip);
-    lv_obj_set_style_text_font(d.cp, &barlow_30, 0);
-    lv_obj_set_style_text_color(d.cp, lv_color_hex(C_WHITE), 0);
-    lv_label_set_text(d.cp, "0");
-    lv_obj_t *cpl = lv_label_create(d.chip);
-    lv_obj_set_style_text_font(cpl, &barlow_16, 0);
-    lv_obj_set_style_text_color(cpl, lv_color_hex(C_MUTED), 0);
-    lv_obj_set_style_text_letter_space(cpl, 2, 0);
-    lv_obj_set_style_pad_bottom(cpl, 3, 0);
-    lv_label_set_text(cpl, "CP");
+    d.cp = text(d.chip, &barlow_30, C_WHITE, "0", 0, 0, 0);
+    lv_obj_set_style_pad_bottom(text(d.chip, &barlow_16, C_MUTED, "CP", 0, 0, 0, 2), 3, 0);
 }
 
 static void side_update(Side &d, int p, bool tappable) {
@@ -265,10 +248,8 @@ struct Pill { lv_obj_t *btn, *small, *big; };
 
 static void pill_make(lv_obj_t *s, Pill &pl, Act a, const char *small, const char *big) {
     pl.btn = button(s, 113, 314, 240, 58, 29, C_WHITE, C_WHITE_DOWN, a);
-    pl.small = text(pl.btn, &barlow_16, 0x000000, small, 26, 8, 0);
-    lv_obj_set_style_text_letter_space(pl.small, 2, 0);
-    pl.big = text(pl.btn, &barlow_30, 0x000000, big, 26, 22, 0);
-    lv_obj_set_style_text_letter_space(pl.big, 1, 0);
+    pl.small = text(pl.btn, &barlow_16, 0x000000, small, 26, 8, 0, 2);
+    pl.big = text(pl.btn, &barlow_30, 0x000000, big, 26, 22, 0, 1);
     lv_obj_t *chev = text(pl.btn, &barlow_30, 0x000000, "›", 0, 0, 0);
     lv_obj_align(chev, LV_ALIGN_RIGHT_MID, -20, -2);
 }
@@ -303,47 +284,47 @@ static void build_panel(Panel &P, PanelKind kind) {
         R.plus = button(s, 296, 0, 88, 74, 22, C_BTN, C_BTN_DOWN, (Act)(A_ROW + r * 2 + 1));
         centred(R.plus, &barlow_38, C_WHITE, "+");
         R.val = text(s, &barlow_52, C_WHITE, "0", 170, 0, 126);
-        R.cap = text(s, &barlow_16, C_MUTED, "", 160, 0, 146);
-        lv_obj_set_style_text_letter_space(R.cap, 2, 0);
+        R.cap = text(s, &barlow_16, C_MUTED, "", 160, 0, 146, 2);
     }
     P.back = nullptr;
     if (kind == K_PLAYER) {
         P.ok = button(s, 158, 372, 150, 52, 26, C_WHITE, C_WHITE_DOWN, A_DONE);
-        lv_obj_t *l = centred(P.ok, &barlow_22, 0x000000, "DONE");
-        lv_obj_set_style_text_letter_space(l, 2, 0);
+        centred(P.ok, &barlow_22, 0x000000, "DONE", 2);
     } else if (kind == K_START) {
         P.ok = button(s, 143, 352, 180, 52, 26, C_WHITE, C_WHITE_DOWN, A_CONFIRM);
-        lv_obj_t *l = centred(P.ok, &barlow_22, 0x000000, "START TURN");
-        lv_obj_set_style_text_letter_space(l, 2, 0);
+        lv_obj_t *l = centred(P.ok, &barlow_22, 0x000000, "START TURN", 2);
     } else {
         P.back = button(s, 118, 352, 78, 50, 25, C_BTN, C_BTN_DOWN, A_BACK);
-        lv_obj_t *bl = centred(P.back, &barlow_16, C_WHITE, "BACK");
-        lv_obj_set_style_text_letter_space(bl, 2, 0);
+        centred(P.back, &barlow_16, C_WHITE, "BACK", 2);
         P.ok = button(s, 204, 352, 144, 50, 25, C_WHITE, C_WHITE_DOWN, A_ENDTURN);
-        lv_obj_t *el = centred(P.ok, &barlow_22, 0x000000, "END TURN");
-        lv_obj_set_style_text_letter_space(el, 2, 0);
+        centred(P.ok, &barlow_22, 0x000000, "END TURN", 2);
     }
 }
 
 // which rows a panel shows right now
+static void set_row(Row &r, int p, Field f, bool on = true) {
+    r.p = p;
+    r.f = f;
+    r.on = on;
+}
+
 static void panel_rows(Panel &P) {
     int a = g.turn();
     Row *R = P.row;
-    for (int r = 0; r < 3; r++) R[r].on = false;
     if (P.kind == K_PLAYER) {
-        R[0] = {R[0].minus, R[0].plus, R[0].val, R[0].cap, edit_p, F_CP, true};
-        R[1] = {R[1].minus, R[1].plus, R[1].val, R[1].cap, edit_p, F_PRI, true};
-        R[2] = {R[2].minus, R[2].plus, R[2].val, R[2].cap, edit_p, F_SEC, true};
+        set_row(R[0], edit_p, F_CP);
+        set_row(R[1], edit_p, F_PRI);
+        set_row(R[2], edit_p, F_SEC);
     } else if (P.kind == K_START) {
-        R[0] = {R[0].minus, R[0].plus, R[0].val, R[0].cap, 0, F_CP, true};
-        R[1] = {R[1].minus, R[1].plus, R[1].val, R[1].cap, 1, F_CP, true};
-        R[2] = {R[2].minus, R[2].plus, R[2].val, R[2].cap, a, F_PRI, g.primary_at_start()};
+        set_row(R[0], 0, F_CP);
+        set_row(R[1], 1, F_CP);
+        set_row(R[2], a, F_PRI, g.primary_at_start());
     } else {
-        bool pri = g.primary_at_end();
         int r = 0;
-        if (pri) { R[r] = {R[r].minus, R[r].plus, R[r].val, R[r].cap, a, F_PRI, true}; r++; }
-        R[r] = {R[r].minus, R[r].plus, R[r].val, R[r].cap, 0, F_SEC, true}; r++;
-        R[r] = {R[r].minus, R[r].plus, R[r].val, R[r].cap, 1, F_SEC, true};
+        if (g.primary_at_end()) set_row(R[r++], a, F_PRI);
+        set_row(R[r++], 0, F_SEC);
+        set_row(R[r++], 1, F_SEC);
+        if (r < 3) R[2].on = false;
     }
 }
 
@@ -408,7 +389,8 @@ static struct {
     lv_obj_t *s, *sub; VpRing ring; Side side[2];
 } cf;
 static struct {
-    lv_obj_t *s, *arc[2], *title, *time, *score[2], *qr;
+    lv_obj_t *s, *title, *time, *score[2], *qr;
+    VpRing ring;
 } rs;
 static struct {
     lv_obj_t *s, *wrap, *v[2], *info;
@@ -419,10 +401,8 @@ static void build_setup() {
     su.half[0] = ring_arc(s, 184, 356, PCOL[0], 8);
     su.half[1] = ring_arc(s, 4, 176, PDIM[1], 8);
     su.batt = text(s, &barlow_16, C_MUTED, "", 0, 34);
-    lv_obj_t *t = text(s, &barlow_38, C_WHITE, "AUSPEX", 0, 62);
-    lv_obj_set_style_text_letter_space(t, 7, 0);
-    lv_obj_t *q = text(s, &barlow_16, C_MUTED, "WHO GOES FIRST?", 0, 108);
-    lv_obj_set_style_text_letter_space(q, 2, 0);
+    text(s, &barlow_38, C_WHITE, "AUSPEX", 0, 62, 466, 7);
+    text(s, &barlow_16, C_MUTED, "WHO GOES FIRST?", 0, 108, 466, 2);
     for (int p = 0; p < 2; p++) {
         su.pick[p] = button(s, p ? 252 : 64, 150, 150, 150, LV_RADIUS_CIRCLE, PCOL[p], PCOL[p], p ? A_PICK2 : A_PICK1);
         su.pick_l[p] = centred(su.pick[p], &barlow_52, 0x000000, "");
@@ -431,8 +411,7 @@ static void build_setup() {
     Pill pill;
     pill_make(s, pill, A_START, "NEW GAME", "START");
     su.resume = button(s, 173, 384, 120, 46, 23, C_BTN, C_BTN_DOWN, A_RESUME);
-    lv_obj_t *r = centred(su.resume, &barlow_16, C_WHITE, "RESUME");
-    lv_obj_set_style_text_letter_space(r, 2, 0);
+    centred(su.resume, &barlow_16, C_WHITE, "RESUME", 2);
 }
 
 static void update_setup() {
@@ -458,20 +437,16 @@ static void build_board() {
     lv_obj_set_size(bd.head, 260, 64);
     lv_obj_add_flag(bd.head, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(bd.head, on_event, LV_EVENT_ALL, (void *)A_MENU);
-    bd.who = text(bd.head, &barlow_38, C_WHITE, "", 0, 4, 260);
-    lv_obj_set_style_text_letter_space(bd.who, 2, 0);
-    bd.round = text(bd.head, &barlow_16, C_MUTED, "", 0, 46, 260);
-    lv_obj_set_style_text_letter_space(bd.round, 2, 0);
+    bd.who = text(bd.head, &barlow_38, C_WHITE, "", 0, 4, 260, 2);
+    bd.round = text(bd.head, &barlow_16, C_MUTED, "", 0, 46, 260, 2);
     bd.toast = box(s, 103, 58, 260, 50, 25, C_BTN);
-    bd.toast_l = centred(bd.toast, &barlow_22, C_WHITE, "");
-    lv_obj_set_style_text_letter_space(bd.toast_l, 1, 0);
+    bd.toast_l = centred(bd.toast, &barlow_22, C_WHITE, "", 1);
     side_make(s, bd.side[0], 0, 34, A_OPEN1, A_SPEND1);
     side_make(s, bd.side[1], 1, 236, A_OPEN2, A_SPEND2);
     divider(s);
     pill_make(s, bd.pill, A_SCORE, "END OF TURN", "SCORE");
     lv_obj_t *u = button(s, 199, 384, 68, 52, 26, C_BTN, C_BTN_DOWN, A_UNDO);
-    lv_obj_t *ul = centred(u, &barlow_16, C_WHITE, "UNDO");
-    lv_obj_set_style_text_letter_space(ul, 2, 0);
+    centred(u, &barlow_16, C_WHITE, "UNDO", 2);
 }
 
 static void update_board() {
@@ -500,18 +475,15 @@ static void update_board() {
 static void build_confirm() {
     lv_obj_t *s = cf.s = screen();
     vp_ring_make(s, cf.ring);
-    lv_obj_t *t = text(s, &barlow_38, C_WHITE, "END GAME?", 0, 56);
-    lv_obj_set_style_text_letter_space(t, 2, 0);
-    cf.sub = text(s, &barlow_16, C_MUTED, "", 0, 98);
-    lv_obj_set_style_text_letter_space(cf.sub, 2, 0);
+    text(s, &barlow_38, C_WHITE, "END GAME?", 0, 56, 466, 2);
+    cf.sub = text(s, &barlow_16, C_MUTED, "", 0, 98, 466, 2);
     side_make(s, cf.side[0], 0, 34, A_BACK, A_BACK);
     side_make(s, cf.side[1], 1, 236, A_BACK, A_BACK);
     divider(s);
     Pill pill;
     pill_make(s, pill, A_FINISH, "FINAL SCORE", "FINISH");
     lv_obj_t *b = button(s, 193, 384, 80, 46, 23, C_BTN, C_BTN_DOWN, A_BACK);
-    lv_obj_t *bl = centred(b, &barlow_16, C_WHITE, "BACK");
-    lv_obj_set_style_text_letter_space(bl, 2, 0);
+    centred(b, &barlow_16, C_WHITE, "BACK", 2);
 }
 
 static void update_confirm() {
@@ -524,19 +496,15 @@ static void update_confirm() {
 
 static void build_result() {
     lv_obj_t *s = rs.s = screen();
-    rs.arc[0] = ring_arc(s, 3, 180, PCOL[0], 12);
-    rs.arc[1] = ring_arc(s, 183, 357, PCOL[1], 12);
-    rs.title = text(s, &barlow_30, PCOL[0], "", 0, 52);
-    rs.time = text(s, &barlow_16, C_MUTED, "", 0, 88);
-    lv_obj_set_style_text_letter_space(rs.time, 2, 0);
-    lv_obj_set_style_text_letter_space(rs.title, 3, 0);
+    vp_ring_make(s, rs.ring, 12, false);
+    rs.title = text(s, &barlow_30, PCOL[0], "", 0, 52, 466, 3);
+    rs.time = text(s, &barlow_16, C_MUTED, "", 0, 88, 466, 2);
     lv_obj_t *qbox = box(s, 140, 116, 186, 186, 12, 0xFFFFFF);
     rs.qr = lv_qrcode_create(qbox, 162, lv_color_hex(0x000000), lv_color_hex(0xFFFFFF));
     lv_obj_center(rs.qr);
     for (int p = 0; p < 2; p++) {
         int x = p ? 332 : 38;
-        lv_obj_t *n = text(s, &barlow_16, PCOL[p], p ? "P2" : "P1", x, 166, 96);
-        lv_obj_set_style_text_letter_space(n, 2, 0);
+        text(s, &barlow_16, PCOL[p], p ? "P2" : "P1", x, 166, 96, 2);
         rs.score[p] = text(s, &barlow_52, C_WHITE, "0", x, 190, 96);
     }
     Pill pill;
@@ -552,10 +520,7 @@ static void update_result() {
         lv_label_set_text_fmt(rs.title, "P%d WINS", w + 1);
         set_text_color(rs.title, PCOL[w]);
     }
-    float b, e;
-    vp_split(b, e);
-    set_arc_angles(rs.arc[0], b + 3, 357);
-    set_arc_angles(rs.arc[1], 3, e - 3);
+    vp_ring_update(rs.ring, -1, g.round());
     for (int p = 0; p < 2; p++) lv_label_set_text_fmt(rs.score[p], "%d", g.vp(p));
     char t[16];
     g.playtime_text(t, sizeof t);
@@ -574,8 +539,7 @@ static void build_saver() {
     sv.v[0] = text(sv.wrap, &barlow_150, PSAVER[0], "0", 0, 0, 190);
     box(sv.wrap, 199, 22, 2, 70, 0, 0x24282E);
     sv.v[1] = text(sv.wrap, &barlow_150, PSAVER[1], "0", 210, 0, 190);
-    sv.info = text(sv.wrap, &barlow_22, 0x4A505A, "", 0, 128, 400);
-    lv_obj_set_style_text_letter_space(sv.info, 3, 0);
+    sv.info = text(sv.wrap, &barlow_22, 0x4A505A, "", 0, 128, 400, 3);
 }
 
 static void update_saver() {
@@ -615,8 +579,7 @@ static float ease_cubic(float t) { return t < 0.5f ? 4 * t * t * t : 1 - 4 * (1 
 static void build_card() {
     card_scr = screen();
     lv_obj_set_style_bg_color(card_scr, lv_color_hex(C_WHITE), 0);
-    lv_obj_t *w = text(card_scr, &barlow_30, 0x000000, "ROUND", 0, 118);
-    lv_obj_set_style_text_letter_space(w, 10, 0);
+    text(card_scr, &barlow_30, 0x000000, "ROUND", 0, 118, 466, 10);
     card_num = text(card_scr, &barlow_150, 0x000000, "", 0, 168);
 }
 
@@ -893,8 +856,6 @@ void ui_screensaver(bool on) {
     }
 }
 
-bool ui_in_game() { return g.started() && !g.over(); }
-
 Game &ui_game() { return g; }
 
 void ui_debug_show(View v, int player) {
@@ -911,7 +872,3 @@ void ui_set_platform(const UiPlatform &p) { plat = p; }
 
 void ui_debug_wipe(int round) { round_wipe(round); }
 
-void ui_debug_drift(int, int) {
-    drift_i = 1;
-    if (view == View::Screensaver) update_saver();
-}

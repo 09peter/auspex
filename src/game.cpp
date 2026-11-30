@@ -3,8 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static const uint8_t MAGIC[3] = {'A', 'X', '3'};      // + playtime
-static const uint8_t MAGIC_V2[3] = {'A', 'X', '2'};   // still loaded (playtime 0); AX1 (phases) is not
+static const uint8_t MAGIC[3] = {'A', 'X', '3'};  // older formats (AX1, AX2) are not loaded
 
 bool Snapshot::operator==(const Snapshot &o) const { return memcmp(this, &o, sizeof(Snapshot)) == 0; }
 
@@ -125,12 +124,8 @@ void Game::dump(uint8_t *out) const {
 }
 
 bool Game::load(const uint8_t *d, size_t len) {
-    const size_t v2_size = 3 + sizeof(Snapshot) + 1;
-    if (!d) return false;
-    bool v3 = len >= SAVE_SIZE && memcmp(d, MAGIC, 3) == 0;
-    bool v2 = !v3 && len >= v2_size && memcmp(d, MAGIC_V2, 3) == 0;
-    if (!v3 && !v2) return false;
-    size_t body = sizeof(Snapshot) + (v3 ? 4 : 0);
+    if (!d || len < SAVE_SIZE || memcmp(d, MAGIC, 3) != 0) return false;
+    const size_t body = sizeof(Snapshot) + 4;
     uint8_t sum = 0;
     for (size_t i = 0; i < body; i++) sum += d[3 + i];
     if (sum != d[3 + body]) return false;
@@ -138,11 +133,8 @@ bool Game::load(const uint8_t *d, size_t len) {
     memcpy(&s, d + 3, sizeof(Snapshot));
     if (s.round < 1 || s.round > rules::ROUNDS || s.turn > 1 || s.first > 1 || s.pending > 1 || s.over > 1) return false;
     s_ = s;
-    play_ms_ = 0;
-    if (v3) {
-        const uint8_t *t = d + 3 + sizeof(Snapshot);
-        play_ms_ = (uint32_t)t[0] | ((uint32_t)t[1] << 8) | ((uint32_t)t[2] << 16) | ((uint32_t)t[3] << 24);
-    }
+    const uint8_t *t = d + 3 + sizeof(Snapshot);
+    play_ms_ = (uint32_t)t[0] | ((uint32_t)t[1] << 8) | ((uint32_t)t[2] << 16) | ((uint32_t)t[3] << 24);
     undo_n_ = 0;
     started_ = true;
     return true;

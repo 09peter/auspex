@@ -3,8 +3,6 @@
 // TamaPoke) and Waveshare's pin_config.h.
 #pragma once
 
-#define BOARD_NAME "ESP32-S3-Touch-AMOLED-1.75"
-
 // CO5300 466x466 AMOLED over QSPI
 #define PIN_LCD_CS 12
 #define PIN_LCD_RST 39

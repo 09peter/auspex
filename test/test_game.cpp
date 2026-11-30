@@ -116,18 +116,6 @@ int main() {
     g.finish();
     g.add_playtime_ms(600000);
     CHECK(g.playtime_s() == 2 * 3600 + 35 * 60 + 59);
-    {   // a v0.2-v0.4 save (AX2, no playtime) still loads
-        uint8_t d2[3 + sizeof(Snapshot) + 1];
-        Snapshot s = g.snapshot();
-        s.over = 0;
-        memcpy(d2, "AX2", 3);
-        memcpy(d2 + 3, &s, sizeof s);
-        uint8_t sum = 0;
-        for (size_t i = 0; i < sizeof s; i++) sum += d2[3 + i];
-        d2[3 + sizeof s] = sum;
-        Game r;
-        CHECK(r.load(d2, sizeof d2) && r.playtime_s() == 0 && r.round() == g.round());
-    }
 
     // longest QR payload (playtime included) fits a version-4 code (62 bytes at level M)
     g.start(0);

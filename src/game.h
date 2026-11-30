@@ -29,7 +29,6 @@ public:
     // state ---------------------------------------------------------------
     int round() const { return s_.round; }
     int turn() const { return s_.turn; }      // player (0 or 1) whose turn it is
-    int first() const { return s_.first; }
     bool pending() const { return s_.pending; }  // start-of-turn screen not confirmed yet
     bool over() const { return s_.over; }
     int cp(int p) const { return s_.cp[p]; }

@@ -50,6 +50,11 @@ jobs:
           pio run -e render
           .pio/build/render/program shots
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: shots/
+
       - name: Build firmware
         run: pio run -e amoled175
 
